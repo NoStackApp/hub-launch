@@ -629,7 +629,7 @@ end-user test steps.
 
 **The merge bar is fixed at 100.** A plan is mergeable (verdict `ready`, the
 approve gate passes, auto-merge eligible) only when every before-merge
-requirement is proven — its status then reads `Ready to merge`; anything lower
+requirement is proven — its status then reads `Ready to merge (100/100)`; anything lower
 reads `needs review (N/100)`. A failed requirement or check caps the number at
 99.
 
