@@ -629,7 +629,7 @@ end-user test steps.
 
 **The merge bar is fixed at 100.** A plan is mergeable (verdict `ready`, the
 approve gate passes, auto-merge eligible) only when every before-merge
-requirement is proven — its status then reads `Ready to merge`; anything lower
+requirement is proven — its status then reads `Ready to merge (100/100)`; anything lower
 reads `needs review (N/100)`. A failed requirement or check caps the number at
 99.
 
@@ -645,6 +645,17 @@ commit, a person ticks its step (a `not-testable` case), or it is struck. The
 count never gates anything, and it disappears once every after-merge check is
 confirmed. (The API still returns the older display-only "confirmed" share for
 older clients; current clients do not print it.)
+
+**Repo gates are not cases.** Your repo's type-check, lint, unit-test sweep and
+build (and "no new test files collected") are proven by HubLaunch's own check,
+build and regression stages at the PR head on every launch, so a plan never
+carries a case that only says they stay green. `not-testable` is only for what
+a person must check: `hula plan validate-cases` warns about a `not-testable`
+case that only restates a repo gate (an error with `--require-run-fields`). On
+older plans such a case gets no pre-merge step when those stages passed, a
+clearer `Run yourself: …` step when one failed, did not run or is not set up,
+and an older open step for it is closed as `passed` with the evidence
+`proven by run <sha7>: GATE-…`.
 
 `mergePolicy` in `hublaunch.config.js` controls auto-merge for the repo:
 
