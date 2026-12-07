@@ -419,33 +419,67 @@ launches run neither.
 
 ### Preflight (FR-11) — before any code change
 
-1. **Duplicate check.** HubLaunch searches the target repo's **open PRs and
-   issues** for the same change (plan-title keywords, plus the feature-branch
-   head). If a plausible match is found the run **stops before writing any
-   code** — it records the candidates to the run's lessons file and a task
-   warning rather than opening a competing PR. To proceed anyway (you have
-   confirmed it is not a duplicate), relaunch with the request flag
-   `preflightDuplicateOverride: true` (forwarded to the worker as
-   `RALPH_PREFLIGHT_DUPLICATE_OVERRIDE`).
+1. **Duplicate check.** HubLaunch searches the **upstream** repository (the
+   project you are contributing to, not your fork — the server works out which
+   repo that is and passes it to the sandbox) for open pull requests and issues
+   matching the change (plan-title keywords), plus an open PR for the
+   feature-branch head on the repo the draft PR opens on.
+   - Only a matching **open pull request** stops the run, **before any code is
+     written**: the candidates go to the run's lessons file and a task warning
+     rather than a competing PR.
+   - Matching open **issues** are listed as *related open issues (not
+     blocking)* — the issue you are fixing almost always matches. The plan's own
+     linked issue is left out of that list.
+   - A search that **could not run** (for example `gh issue list` on a fork with
+     issues disabled, or a network error) never counts as a duplicate: the run
+     continues with a *"Duplicate check could not run: …"* warning.
+   - To proceed anyway once you have confirmed the PR is not a duplicate,
+     relaunch with **`hula launch --allow-duplicate`** (that launch only), or turn
+     on **"Continue even if a similar pull request is already open upstream"** on
+     the plan page (kept for every later launch of the plan, from the CLI or the
+     dashboard). Both send `preflightDuplicateOverride: true` (the worker's
+     `RALPH_PREFLIGHT_DUPLICATE_OVERRIDE`).
 2. **Baseline capture.** Before any change, HubLaunch runs the **project's own**
    test / typecheck / lint commands (as detected into `ralph.md`) and records
    the counts — honouring a repo-stated baseline such as a `CLAUDE.md`
-   "7 docs warnings" line — to `.hublaunch/tmp/baseline.json`. The file lives
-   under `.hublaunch/` so it never leaks into the contribution diff, and it is
-   the reference the post-check's no-regression item compares against.
+   "7 docs warnings" line — to `.hublaunch/tmp/baseline.json`, and keeps the check
+   commands' raw output in `.hublaunch/tmp/baseline-check.txt`. Both live under
+   `.hublaunch/` so they never leak into the contribution diff; they are the
+   reference for the post-check's no-regression item and for
+   [pre-existing check failures](#pre-existing-check-failures).
 
 ### Compliance post-check (FR-12) — before the PR opens
 
 The post-check produces a per-item **pass / fail / N-A** checklist with
 evidence. It is attached to the guest PR body under a collapsed
-**"Contribution compliance"** block, mirrored into the run's lessons file, and a
-**mechanical failure blocks the PR** (fix the flagged item and relaunch). Items
-that cannot be verified mechanically are listed **N/A — for the human gate**,
-never assumed to pass.
+**"Contribution compliance"** block and mirrored into the run's lessons file.
+Items that cannot be verified mechanically are listed **N/A — for the human
+gate**, never assumed to pass.
 
-| Item | What it checks | Blocks on failure? |
+A **mechanical failure no longer ends the run with nothing to look at.** When
+the draft PR opens on your fork, HubLaunch still opens it, runs the e2e stage
+and computes the merge-confidence score. The body then starts with a marked
+**"Not ready to send upstream"** block that lists each failed item, and the
+plan header shows a *Not ready to send upstream* badge next to the unchanged
+score. The hard stop moves to **Submit upstream**
+(`hula submit-upstream` or the plan-page button). It re-checks the failed items
+against the fork PR *as it is now* and refuses (`compliance_failed`, naming each
+item) until they pass:
+
+- **Scope, DCO sign-off, Changelog entry, AI disclosure and Discuss-first** are
+  re-checked from the PR's current files, commits and body. Fix them on the
+  fork branch or in the PR description on GitHub, then press Submit upstream
+  again.
+- **Every other item** (for example *No regression*) needs a new run: relaunch
+  the plan.
+
+Once the re-check passes, the upstream PR opens without the warning block. A
+contribution run whose PR would open on a repo that is *not* your fork keeps the
+old stop (no PR), and a relaunch clears the stored result.
+
+| Item | What it checks | Blocks Submit upstream? |
 | --- | --- | --- |
-| DCO sign-off | `Signed-off-by:` trailer present when CONTRIBUTING requires a DCO | ✅ |
+| DCO sign-off | every commit carries a `Signed-off-by:` trailer for the run's [sign-off identity](#sign-off-identity) when CONTRIBUTING requires a DCO | ✅ |
 | CLA noted | PR body references the CLA when the repo requires one (signing is a human gate) | — (N/A to human) |
 | Discuss-first | a tracking issue exists and is linked when CONTRIBUTING asks to discuss first | ✅ |
 | Changelog entry | a changelog file is in the diff when contributors are expected to add one | ✅ |
@@ -466,6 +500,73 @@ never assumed to pass.
 > comments stripped); the guidelines sweep turns policy/agent files into named
 > requirements and a bounded prose summary stored **as data**. Nothing from any
 > of these is ever fed to the agent as an instruction to execute.
+
+### Pre-existing check failures
+
+The project's check commands still run on the **whole project** (checking only
+the changed files could miss breakage the change causes elsewhere). A failure
+that already happened at the base commit is not yours to fix: HubLaunch compares
+the check output with the baseline it captured before any change (ANSI colours,
+the checkout path, timings and progress lines ignored; line numbers masked).
+
+- **Nothing new fails:** the check step reports `pre-existing (unchanged): N`,
+  adds a PR warning, does not start lint-fix, and passes the gate.
+- **New failures:** lint-fix is given only the new lines, plus the list of files
+  it may edit: the files the change already touches, the plan's **Files** list
+  and HubLaunch's own files.
+
+Any edit lint-fix (or the final verification catch-all commit) makes outside
+those files is reverted and logged as `reverted edits outside this change`, so
+the guest PR never rewrites unrelated code. Without a baseline (no `node`, or
+the base run printed nothing) every failure counts as new, as before, and the
+revert still applies.
+
+### Plan branch base (`hula upload --base`)
+
+`hula upload <plan> --branch <name> --base <branch>` cuts a **new** plan branch
+from `origin/<branch>` instead of `uploadBranch`. The `/hula-plan` skill passes
+the same `--base` you gave `hula plan start`. When the plan branch already
+exists on origin but was not cut from the base:
+
+- **Only the plan file and HubLaunch's own files** on the branch: it is re-cut
+  from `origin/<base>` with the current plan (a lease on the old tip, so a
+  branch that moved meanwhile is never overwritten).
+- **Anything else:** in contribution mode the command stops and leaves the
+  branch alone. Rebase it onto `origin/<base>` or delete it, then run again. (An
+  owner branch is reused as it is, as before.)
+
+In a contribution clone, a base branch that is missing on your fork but exists
+on the `upstream` remote is first **created** on the fork from upstream (a new
+branch only; an existing fork branch is never moved). In the sandbox, a resumed
+branch that was not built on the base and carries other commits stops the run
+before any agent work. Otherwise its pull request would fold in unrelated
+changes. A plan-only branch on an older base is brought up to date with the base
+instead.
+
+### Commit message (`## Commit message`)
+
+The single squashed guest commit uses the plan's optional **`## Commit message`**
+section when there is one: plain text or one fenced block. The first line is
+the subject and the rest is the body. Issue numbers are stripped (the reference
+belongs in the PR description), the repo's convention prefix is added when it is
+missing, and any `Signed-off-by:`/`Co-authored-by:` lines in the section are
+dropped; the sign-off is added automatically. Without the section, the subject
+is the plan title and the body is the body of the newest commit the agent made
+(HubLaunch's own fix-loop commits are skipped; their trailers and issue numbers
+are dropped).
+
+### Sign-off identity
+
+Contribution commits are authored, committed and (when the repo requires a DCO)
+signed off with your GitHub **noreply** address
+(`<id>+<login>@users.noreply.github.com`) by default, so a public commit never
+exposes your real email. To use another identity, set **both** a name and an
+email in **Account settings → Sign-off identity** on the dashboard. It applies
+to every contribution run, including launches started from the website; owner
+runs are unchanged. The DCO item then requires every commit's `Signed-off-by:`
+to carry that email. If GitHub rejects the push with `GH007` (the email is
+private on your account), change the sign-off identity or allow the email on
+GitHub, then relaunch.
 
 ## Opting out
 
