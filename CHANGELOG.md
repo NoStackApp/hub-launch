@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.49.2] - 2026-12-02
+
+### Fixed
+- **Contribution runs no longer stop on a false duplicate.** The duplicate check now searches the upstream repository, a `gh` error (such as a fork with issues disabled) never counts as a match, and only an open upstream pull request stops a run; matching issues are listed as related. To go ahead anyway, use `hula launch --allow-duplicate` or the plan page's "Continue even if a similar pull request is already open upstream" switch, which stays on for that plan.
+- **The fork draft PR targets the right base.** `hula upload --branch <name> --base <branch>` cuts the plan branch from `origin/<branch>` (the `/hula-plan` skill passes its `--base`). A plan-only branch on the wrong base is re-cut; in contribution mode a branch with other commits is refused and left alone. In a contribution clone, a base missing on your fork is created there from `upstream`. `hula submit-upstream` opens the PR on the real upstream repository, not on your fork.
+- **Lint-fix leaves unrelated code alone in contribution runs.** Check failures that already existed at the base commit are reported as `pre-existing (unchanged)` and not fixed. Lint-fix gets only the new failures, and its edits outside the change's files are reverted.
+
+### Changed
+- **A failed contribution rule still gives you a draft PR and a score.** The fork draft PR opens with a "Not ready to send upstream" list at the top, e2e and scoring still run, and **Submit upstream** re-checks the PR and refuses until the rules pass. Fix Scope, DCO sign-off, changelog, AI disclosure and discuss-first on GitHub; other rules need a relaunch.
+- **Contribution commit message and sign-off.** The squashed commit uses the plan's optional `## Commit message` section, or the plan title over the agent's own commit body. A new **Sign-off identity** account setting (name and email) authors and signs off contribution commits; it defaults to your GitHub noreply address. The DCO check now requires a sign-off with that identity on every commit.
+
 ## [1.49.1] - 2026-11-30
 
 ### Changed
