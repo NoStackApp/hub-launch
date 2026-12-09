@@ -275,6 +275,11 @@ every unticked pre-merge step a person must do as `<do this> — <why>`. Then:
   ticks them on yes;
 - otherwise it exits **1** without merging.
 
+Steps that only restate a repo gate (a plan's `not-testable` "type-check and the
+unit-test sweep stay green" case) are closed by the server when HubLaunch's
+check, build and regression stages passed at the head, so they are neither
+listed nor blocking.
+
 After a successful merge it prints the plan's after-merge checklist (your steps,
 and each agent step as `I permit an agent to …`) with the hint
 `Run "hula steps ok <plan>" (or open the dashboard) to finish.`
