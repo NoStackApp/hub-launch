@@ -213,6 +213,19 @@ The command:
    step: the command opens the page and waits (and, with `--yes` / no TTY,
    prints the remaining steps instead).
 
+After cloning, it previews the identity contribution runs from the new clone
+will sign off as (its git config):
+
+```
+Contribution runs from this clone will sign off as Jane Doe <jane@doe.dev> (from your git config), unless you set a sign-off identity in HubLaunch account settings.
+```
+
+When the clone has no git identity, or a placeholder one (`root@localhost`, an
+`example.com` address, …), it prints a hint instead:
+`git config user.name "Your Name"` / `git config user.email you@yourdomain.com`.
+This preview never calls the server. See
+[Sign-off identity](./contributing-to-others.md#sign-off-identity).
+
 A second run reuses the existing fork and the existing clone directory
 (idempotent). From there, pick an issue → `/hula-plan` → launch (a draft PR on
 your fork) → review → `hula submit-upstream <trackingName>` to open the upstream
@@ -274,6 +287,11 @@ every unticked pre-merge step a person must do as `<do this> — <why>`. Then:
 - in an interactive terminal, it asks `Have you done all of these? (y/N)` and
   ticks them on yes;
 - otherwise it exits **1** without merging.
+
+Steps that only restate a repo gate (a plan's `not-testable` "type-check and the
+unit-test sweep stay green" case) are closed by the server when HubLaunch's
+check, build and regression stages passed at the head, so they are neither
+listed nor blocking.
 
 After a successful merge it prints the plan's after-merge checklist (your steps,
 and each agent step as `I permit an agent to …`) with the hint
@@ -380,6 +398,46 @@ hula launch feature-auth --kill
 `--kill` needs only the branch name — it sends no credentials and does not upload a plan. When nothing is running it prints "No active task to cancel…" and exits 0 (a no-op is a success). If a task is already running and you launch **without** a kill flag, an interactive terminal shows recovery options (kill-and-relaunch / kill / resume / cancel); a non-interactive run (skill/wrapper, CI) prints the server message and exits non-zero.
 
 > **Note**: `--kill` and `--kill-and-relaunch` are mutually exclusive, and `--kill` cannot be combined with launch-only flags (`--resume`, `--fix`, `--test`, `--handoff`, `--regression`).
+
+**Contribution launches print the sign-off identity.** A launch in guest
+contribution mode (`--contribution`, or `contributionMode: true` / `'auto'` in
+config) sends the clone's `git config user.name` / `user.email` with the request.
+Right after the server accepts the launch, and before the sandbox pushes
+anything, it prints one line with the identity the run will author, commit and
+sign off as, and where it came from:
+
+```
+Signing off as Jane Doe <jane@doe.dev> (from your git config)
+```
+
+Each sign-off tier that was skipped (for example a placeholder `root@localhost`
+email) adds a `Skipped <tier>: <reason>` warning. Owner launches print no such
+line. See [Sign-off identity](./contributing-to-others.md#sign-off-identity) for
+the full order.
+
+When that email is a personal address (not a GitHub
+`…@users.noreply.github.com` address) that you have not confirmed for the
+project, a launch from a terminal asks once, before anything is launched:
+
+```
+This contribution will be signed off as Jane Doe <jane@doe.dev> (from your git config). This email will be public in owner/repo's history. Use it? (y/n) ‣ n
+? How do you want to sign off this launch?
+❯ Sign off with your GitHub private address (583231+jane@users.noreply.github.com) for this launch
+  Cancel
+```
+
+`y` is remembered for the project. The private address applies to this launch and
+the plan's retries; your next launch asks again. Cancel launches nothing and exits
+non-zero. Without a terminal (or with `--yes`, or from the `/hula-launch` skill) the
+launch does not wait; it prints one warning after `Signing off as …`:
+
+```
+⚠ Sign-off email will be public: this contribution signs off as Jane Doe <jane@doe.dev> (from your git config), and that email will be public in owner/repo's history. Run hula launch from a terminal to confirm it once, or set your GitHub private address as your sign-off email at <server>/dashboard/notifications.
+```
+
+`hula plan` started in a terminal with `contributionMode: true` asks the same
+question before the plan is created; without a terminal it prints the warning on
+stderr.
 
 Selected options:
 

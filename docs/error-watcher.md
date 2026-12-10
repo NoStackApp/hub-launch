@@ -106,7 +106,7 @@ rather than reporting a success that changed nothing):
 | `--container-cpu <n>`    | vCPU for fix sandboxes     | 1–32   |
 | `--container-memory <n>` | GiB RAM for fix sandboxes  | 1–128  |
 | `--container-disk <n>`   | GiB disk for fix sandboxes | 5–200  |
-| `--update-notification-url <url>` | Webhook for fix-run notifications | — |
+| `--update-notification-url <url>` | Webhook for fix-run failure notifications (successful fix runs post nothing) | — |
 | `--update-notification-name-tag <tag>` | "Initiated by" label | — |
 
 Client-side validation rejects out-of-range values **before** any network call.
