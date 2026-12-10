@@ -230,7 +230,7 @@ That's the only time you'll meaningfully touch the `hula` CLI: the rest of it
 exists mostly for your agent to call on your behalf.
 
 **Requirements:** the GitHub CLI (`gh`) authenticated via `gh auth login`
-(plus Node.js ≥ 18 only if you install through npm — the curl install needs no
+(plus Node.js ≥ 22 only if you install through npm — the curl install needs no
 Node), and an LLM provider credential for the sandbox agent — bring
 your own model: Claude (subscription Pro/Max or an Anthropic API key), OpenAI, or
 400+ models via OpenRouter. Pick one during `hula init`. See
