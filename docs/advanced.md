@@ -308,8 +308,8 @@ When you omit a step's `model` override (see next section), the server uses a pe
 
 | Step tier | `claude` | `openai` | `openrouter` |
 | --- | --- | --- | --- |
-| implementation, bugfix, mergeConflict | `claude-opus-5-5` (effort `xhigh`) | `gpt-5.6-sol` | `openrouter/auto` |
-| findBugs review, lintfix, build, summary, verify | `claude-sonnet-5-5` (effort `high`) | `gpt-5.6-terra` | `openrouter/auto` |
+| implementation, bugfix, mergeConflict | `claude-opus-5-5` (effort `xhigh`) | `gpt-5.6-sol` | `anthropic/claude-sonnet-5.5` |
+| findBugs review, lintfix, build, summary, verify | `claude-sonnet-5-5` (effort `high`) | `gpt-5.6-terra` | `openai/gpt-5.6-terra` |
 
 > **Note:** By default all pipeline steps in a single launch use the same global provider. You can run an individual step on a *different* provider with the per-step `steps.<step>.provider` override (see [per-step provider](#per-step-provider-run-the-verify-step-on-a-different-provider) below) — e.g. write the code with one provider and run the verify/merge-assessment step on a stronger or cheaper one. From the **dashboard** launch card this is fully supported today; from the **CLI** the `provider` field validates but supplying the matching provider key from a config file is a follow-up.
 
@@ -629,7 +629,7 @@ end-user test steps.
 
 **The merge bar is fixed at 100.** A plan is mergeable (verdict `ready`, the
 approve gate passes, auto-merge eligible) only when every before-merge
-requirement is proven — its status then reads `Ready to merge`; anything lower
+requirement is proven — its status then reads `Ready to merge (100/100)`; anything lower
 reads `needs review (N/100)`. A failed requirement or check caps the number at
 99.
 
@@ -645,6 +645,17 @@ commit, a person ticks its step (a `not-testable` case), or it is struck. The
 count never gates anything, and it disappears once every after-merge check is
 confirmed. (The API still returns the older display-only "confirmed" share for
 older clients; current clients do not print it.)
+
+**Repo gates are not cases.** Your repo's type-check, lint, unit-test sweep and
+build (and "no new test files collected") are proven by HubLaunch's own check,
+build and regression stages at the PR head on every launch, so a plan never
+carries a case that only says they stay green. `not-testable` is only for what
+a person must check: `hula plan validate-cases` warns about a `not-testable`
+case that only restates a repo gate (an error with `--require-run-fields`). On
+older plans such a case gets no pre-merge step when those stages passed, a
+clearer `Run yourself: …` step when one failed, did not run or is not set up,
+and an older open step for it is closed as `passed` with the evidence
+`proven by run <sha7>: GATE-…`.
 
 `mergePolicy` in `hublaunch.config.js` controls auto-merge for the repo:
 
