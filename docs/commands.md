@@ -197,7 +197,9 @@ The command:
    with `--yes` / no TTY it prints a warning and continues. If the check fails
    it only warns — it never stops the setup. `--skip-scout` skips it.
 4. Creates **or reuses** your fork of the upstream (best-effort enables Actions
-   and mutes the fork's notifications).
+   and mutes the fork's notifications). If your HubLaunch login can't fork, it
+   uses `gh repo fork` (and `gh` for Actions/mute); if that fails too, it shows
+   `gh`'s error and the manual fork link.
 5. Clones the **fork** into `./<repo>` (or `--dir`), with `origin` = your fork
    and `upstream` = the parent repo.
 6. Writes a minimal guest `.hublaunch/hublaunch.config.js` (`contributionMode:
@@ -211,7 +213,22 @@ The command:
    on your fork but not on the read-only upstream — this is why the command only
    ever clones the fork. Installing the App is an interactive GitHub consent
    step: the command opens the page and waits (and, with `--yes` / no TTY,
-   prints the remaining steps instead).
+   prints the remaining steps instead). If the fork belongs to a different
+   GitHub account than your HubLaunch login, sign-in is skipped and the command
+   tells you to run `hula login --fresh` inside the clone as the fork's owner.
+
+After cloning, it previews the identity contribution runs from the new clone
+will sign off as (its git config):
+
+```
+Contribution runs from this clone will sign off as Jane Doe <jane@doe.dev> (from your git config), unless you set a sign-off identity in HubLaunch account settings.
+```
+
+When the clone has no git identity, or a placeholder one (`root@localhost`, an
+`example.com` address, …), it prints a hint instead:
+`git config user.name "Your Name"` / `git config user.email you@yourdomain.com`.
+This preview never calls the server. See
+[Sign-off identity](./contributing-to-others.md#sign-off-identity).
 
 A second run reuses the existing fork and the existing clone directory
 (idempotent). From there, pick an issue → `/hula-plan` → launch (a draft PR on
@@ -264,6 +281,8 @@ hula approve 123 --force       # Merge even when confidence is below the merge b
                                # or when HubLaunch can't be reached to check merge-order waits
 hula approve my-plan           # By plan tracking name
 hula approve 123 --steps-done  # Confirm (tick) every pre-merge step, then merge
+hula approve 123 --defer-steps --defer-note "after the release"
+                               # Merge now; defer every open pre-merge step (not ticked)
 ```
 
 **Pre-merge steps.** When a HubLaunch server is configured, `hula approve` first
@@ -271,9 +290,25 @@ fetches the plan's steps — before any PR lookup, CI wait or merge — and list
 every unticked pre-merge step a person must do as `<do this> — <why>`. Then:
 
 - with `--steps-done`, it ticks them through the API and continues;
+- with `--defer-steps`, it records every one of them as **deferred** — not done —
+  through the API (with the optional one-line `--defer-note`) and continues.
+  Deferred steps leave the before-merge list, show under "Deferred — your
+  steps" in `hula steps` and on the project's **Deferred** tab, and stay there
+  until someone ticks them (`hula steps done`). Deferring skips only this
+  checklist: merge-order waits, the merge-confidence gate and the merge-time
+  conflict fix still apply. A server that can't defer steps yet makes it exit
+  **1** without merging;
 - in an interactive terminal, it asks `Have you done all of these? (y/N)` and
   ticks them on yes;
 - otherwise it exits **1** without merging.
+
+`--steps-done` and `--defer-steps` can't be combined, and `--defer-note` needs
+`--defer-steps` (either mistake exits **1** before anything is read or merged).
+
+Steps that only restate a repo gate (a plan's `not-testable` "type-check and the
+unit-test sweep stay green" case) are closed by the server when HubLaunch's
+check, build and regression stages passed at the head, so they are neither
+listed nor blocking.
 
 After a successful merge it prints the plan's after-merge checklist (your steps,
 and each agent step as `I permit an agent to …`) with the hint
@@ -380,6 +415,46 @@ hula launch feature-auth --kill
 `--kill` needs only the branch name — it sends no credentials and does not upload a plan. When nothing is running it prints "No active task to cancel…" and exits 0 (a no-op is a success). If a task is already running and you launch **without** a kill flag, an interactive terminal shows recovery options (kill-and-relaunch / kill / resume / cancel); a non-interactive run (skill/wrapper, CI) prints the server message and exits non-zero.
 
 > **Note**: `--kill` and `--kill-and-relaunch` are mutually exclusive, and `--kill` cannot be combined with launch-only flags (`--resume`, `--fix`, `--test`, `--handoff`, `--regression`).
+
+**Contribution launches print the sign-off identity.** A launch in guest
+contribution mode (`--contribution`, or `contributionMode: true` / `'auto'` in
+config) sends the clone's `git config user.name` / `user.email` with the request.
+Right after the server accepts the launch, and before the sandbox pushes
+anything, it prints one line with the identity the run will author, commit and
+sign off as, and where it came from:
+
+```
+Signing off as Jane Doe <jane@doe.dev> (from your git config)
+```
+
+Each sign-off tier that was skipped (for example a placeholder `root@localhost`
+email) adds a `Skipped <tier>: <reason>` warning. Owner launches print no such
+line. See [Sign-off identity](./contributing-to-others.md#sign-off-identity) for
+the full order.
+
+When that email is a personal address (not a GitHub
+`…@users.noreply.github.com` address) that you have not confirmed for the
+project, a launch from a terminal asks once, before anything is launched:
+
+```
+This contribution will be signed off as Jane Doe <jane@doe.dev> (from your git config). This email will be public in owner/repo's history. Use it? (y/n) ‣ n
+? How do you want to sign off this launch?
+❯ Sign off with your GitHub private address (583231+jane@users.noreply.github.com) for this launch
+  Cancel
+```
+
+`y` is remembered for the project. The private address applies to this launch and
+the plan's retries; your next launch asks again. Cancel launches nothing and exits
+non-zero. Without a terminal (or with `--yes`, or from the `/hula-launch` skill) the
+launch does not wait; it prints one warning after `Signing off as …`:
+
+```
+⚠ Sign-off email will be public: this contribution signs off as Jane Doe <jane@doe.dev> (from your git config), and that email will be public in owner/repo's history. Run hula launch from a terminal to confirm it once, or set your GitHub private address as your sign-off email at <server>/dashboard/notifications.
+```
+
+`hula plan` started in a terminal with `contributionMode: true` asks the same
+question before the plan is created; without a terminal it prints the warning on
+stderr.
 
 Selected options:
 
@@ -815,13 +890,19 @@ must be ticked before Approve can merge; after the merge the plan reads
 `postMerge` ("Merged — your steps") until you finish the after-merge checklist.
 
 ```bash
-hula steps my-plan                    # list the three groups (before merge / after merge / agent)
+hula steps my-plan                    # list the groups (before merge / deferred / after merge / agent)
 hula steps add my-plan --phase postMerge --actor user --text "Announce the change" --why "customers asked"
 hula steps add my-plan --phase postMerge --actor ai --text "Re-run the production smoke test"
 hula steps done my-plan <stepId> ...  # tick your steps
 hula steps ok my-plan --permit <id>   # finish the after-merge checklist; --permit-all permits every agent step
 hula steps resume my-plan             # re-run stalled after-merge testing
 ```
+
+The list prints "Before merge — your steps", then "Deferred — your steps" (steps
+someone put off with "Defer and merge" or `hula approve --defer-steps`; an open
+one reads `[deferred]`, with its note on the next line), then the after-merge
+groups. A deferred step no longer blocks the merge and does not hold the plan
+open after it; tick it with `hula steps done` once it's done.
 
 `<plan>` is a tracking name or an issue number in the current project
 (`--project owner/repo` to pick another). Steps you add are recorded as yours
