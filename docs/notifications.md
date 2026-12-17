@@ -22,6 +22,11 @@ you or a plan's proven share crosses a milestone:
 You get one message per run, when it passes or fails. In-progress updates
 (queued, started, issue created) are not sent.
 
+**Executions notify only on failure.** Scheduled and one-off actions
+(`hula schedule`) and Error Watcher fix runs send a message only when they
+fail; a successful or cancelled run sends nothing (and adds nothing to the
+bell). Check results on the dashboard's Executions page.
+
 ## Slack (works out of the box)
 
 URLs on `hooks.slack.com` get a ready-to-render `{ "text": "…" }` body. Create
