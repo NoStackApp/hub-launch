@@ -16,12 +16,13 @@ Complete reference for every hula CLI command.
 | `hula todo`    | —     | Your open plan steps across projects (to-dos before / after merge) |
 | `hula launch`  | —     | Trigger a launch job on hula-project server                       |
 | `hula contribute` | —  | Set up a fork clone to contribute to a repo you don't own (guest mode) |
+| `hula contribution link` | — | Attach an upstream PR opened outside HubLaunch to a contribution plan, so polling tracks its review rounds and merge |
 | `hula schedule` | —     | Trigger or schedule an execute-action (e.g. `--built-in harden`) |
 | `hula error-watcher` | — | Manage production Error Watchers (inbound error webhooks that auto-launch fix PRs) |
 | `hula info`    | —     | View plan info (logs, diff, initial, lessons, verify, clientSessionId) |
 | `hula reassess` | —    | Recompute a plan's merge confidence from all its evidence and print it |
 | `hula e2e record` | — | Record one local per-case proof at HEAD; raises the plan's proven share |
-| `hula e2e run` | — | Run the configured e2e commands locally (or the harness) and record each runnable case's outcome |
+| `hula e2e run` | — | Say why the plan is below 100, offer to save missing secrets (asks first), then run locally (or the harness) or remotely and record each runnable case's outcome |
 | `hula e2e status` | — | List every case with its state + provenance and the proven share |
 | `hula e2e setup` | — | Set up the sandbox e2e stage — any test tool, nothing committed (HubLaunch project settings by default) |
 | `hula e2e doctor` | — | Check the e2e setup before launching (names only); exits 0 only when Ready |
@@ -197,7 +198,9 @@ The command:
    with `--yes` / no TTY it prints a warning and continues. If the check fails
    it only warns — it never stops the setup. `--skip-scout` skips it.
 4. Creates **or reuses** your fork of the upstream (best-effort enables Actions
-   and mutes the fork's notifications).
+   and mutes the fork's notifications). If your HubLaunch login can't fork, it
+   uses `gh repo fork` (and `gh` for Actions/mute); if that fails too, it shows
+   `gh`'s error and the manual fork link.
 5. Clones the **fork** into `./<repo>` (or `--dir`), with `origin` = your fork
    and `upstream` = the parent repo.
 6. Writes a minimal guest `.hublaunch/hublaunch.config.js` (`contributionMode:
@@ -211,7 +214,22 @@ The command:
    on your fork but not on the read-only upstream — this is why the command only
    ever clones the fork. Installing the App is an interactive GitHub consent
    step: the command opens the page and waits (and, with `--yes` / no TTY,
-   prints the remaining steps instead).
+   prints the remaining steps instead). If the fork belongs to a different
+   GitHub account than your HubLaunch login, sign-in is skipped and the command
+   tells you to run `hula login --fresh` inside the clone as the fork's owner.
+
+After cloning, it previews the identity contribution runs from the new clone
+will sign off as (its git config):
+
+```
+Contribution runs from this clone will sign off as Jane Doe <jane@doe.dev> (from your git config), unless you set a sign-off identity in HubLaunch account settings.
+```
+
+When the clone has no git identity, or a placeholder one (`root@localhost`, an
+`example.com` address, …), it prints a hint instead:
+`git config user.name "Your Name"` / `git config user.email you@yourdomain.com`.
+This preview never calls the server. See
+[Sign-off identity](./contributing-to-others.md#sign-off-identity).
 
 A second run reuses the existing fork and the existing clone directory
 (idempotent). From there, pick an issue → `/hula-plan` → launch (a draft PR on
@@ -251,6 +269,50 @@ the full lifecycle, AI-assistance disclosure, and maintainer etiquette.
 
 ---
 
+## `hula contribution link`
+
+Attach an upstream pull request you opened **outside** HubLaunch (for example an
+outreach demo PR, opened by hand on GitHub) to a contribution plan, so the
+scheduled upstream poll tracks it like one opened with `hula submit-upstream`:
+its stage, how many rounds of "changes requested" the maintainer asked for, and
+when it merged or closed.
+
+```bash
+hula contribution link <trackingName> <upstream-pr-url> [--force]
+hula contribution link fix-the-bug https://github.com/upstream/project/pull/123
+```
+
+| Flag | What it does |
+| ---- | ------------ |
+| `--force` | Replace an upstream PR the plan already tracks |
+| `--project <owner/repo>` | Target project (defaults to the git remote) |
+| `--url <url>` / `--api-key <key>` | Hula server URL / API key (override config) |
+
+- The URL must be exactly `https://github.com/<owner>/<repo>/pull/<number>`;
+  anything else is refused before any request with
+  `Not a GitHub pull request URL`.
+- Only a contribution plan can be linked (`Plan <name> is not a contribution
+  plan` otherwise), and a plan that already tracks a different upstream PR needs
+  `--force` (`Plan <name> already tracks <url>; pass --force to replace it`).
+  Replacing a link clears the old PR's round count and times.
+- HubLaunch reads the PR with the plan's own GitHub token (its launch credential
+  set, else your `default` set from `hula credentials sync`); when it cannot,
+  nothing is stored (`Cannot read <url>`).
+- On success the plan's stage is set from the PR (an open PR is
+  `awaiting_maintainer`, a merged one `merged_upstream`, a closed one
+  `declined`), one poll runs at once, and the command prints the plan's
+  `Upstream:` line. A plan already in a final stage keeps it and prints a
+  warning.
+
+`hula info <trackingName> --verify` prints the same line for every contribution
+plan:
+
+```text
+Upstream: https://github.com/upstream/project/pull/123 · merged upstream · change requests: 2 · merged 2026-12-20
+```
+
+---
+
 ## `hula approve`
 
 Merge a PR, delete the branch, and update tracking.
@@ -259,11 +321,13 @@ Merge a PR, delete the branch, and update tracking.
 hula approve                   # Interactive
 hula approve 123               # Merge PR for issue #123
 hula approve 123 --no-delete   # Keep branch after merge
-hula approve 123 --no-remove   # Keep issue in tracking
+hula approve 123 --no-remove   # Local tracking only: keep the issue tracked (a HubLaunch plan is always kept)
 hula approve 123 --force       # Merge even when confidence is below the merge bar (100),
                                # or when HubLaunch can't be reached to check merge-order waits
 hula approve my-plan           # By plan tracking name
 hula approve 123 --steps-done  # Confirm (tick) every pre-merge step, then merge
+hula approve 123 --defer-steps --defer-note "after the release"
+                               # Merge now; defer every open pre-merge step (not ticked)
 ```
 
 **Pre-merge steps.** When a HubLaunch server is configured, `hula approve` first
@@ -271,13 +335,31 @@ fetches the plan's steps — before any PR lookup, CI wait or merge — and list
 every unticked pre-merge step a person must do as `<do this> — <why>`. Then:
 
 - with `--steps-done`, it ticks them through the API and continues;
+- with `--defer-steps`, it records every one of them as **deferred** — not done —
+  through the API (with the optional one-line `--defer-note`) and continues.
+  Deferred steps leave the before-merge list, show under "Deferred — your
+  steps" in `hula steps` and on the project's **Deferred** tab, and stay there
+  until someone ticks them (`hula steps done`). Deferring skips only this
+  checklist: merge-order waits, the merge-confidence gate and the merge-time
+  conflict fix still apply. A server that can't defer steps yet makes it exit
+  **1** without merging;
 - in an interactive terminal, it asks `Have you done all of these? (y/N)` and
   ticks them on yes;
 - otherwise it exits **1** without merging.
 
+`--steps-done` and `--defer-steps` can't be combined, and `--defer-note` needs
+`--defer-steps` (either mistake exits **1** before anything is read or merged).
+
+Steps that only restate a repo gate (a plan's `not-testable` "type-check and the
+unit-test sweep stay green" case) are closed by the server when HubLaunch's
+check, build and regression stages passed at the head, so they are neither
+listed nor blocking.
+
 After a successful merge it prints the plan's after-merge checklist (your steps,
 and each agent step as `I permit an agent to …`) with the hint
-`Run "hula steps ok <plan>" (or open the dashboard) to finish.`
+`Run "hula steps ok <plan>" (or open the dashboard) to finish.` The plan stays
+on HubLaunch after the merge (approve never deletes it), so `hula steps <plan>`
+and the dashboard can finish the checklist.
 
 **Merge-order waits.** A plan can wait to merge until other plans, PRs or
 backlog items have merged (see [`hula waits`](#hula-waits)). When a HubLaunch
@@ -380,6 +462,46 @@ hula launch feature-auth --kill
 `--kill` needs only the branch name — it sends no credentials and does not upload a plan. When nothing is running it prints "No active task to cancel…" and exits 0 (a no-op is a success). If a task is already running and you launch **without** a kill flag, an interactive terminal shows recovery options (kill-and-relaunch / kill / resume / cancel); a non-interactive run (skill/wrapper, CI) prints the server message and exits non-zero.
 
 > **Note**: `--kill` and `--kill-and-relaunch` are mutually exclusive, and `--kill` cannot be combined with launch-only flags (`--resume`, `--fix`, `--test`, `--handoff`, `--regression`).
+
+**Contribution launches print the sign-off identity.** A launch in guest
+contribution mode (`--contribution`, or `contributionMode: true` / `'auto'` in
+config) sends the clone's `git config user.name` / `user.email` with the request.
+Right after the server accepts the launch, and before the sandbox pushes
+anything, it prints one line with the identity the run will author, commit and
+sign off as, and where it came from:
+
+```
+Signing off as Jane Doe <jane@doe.dev> (from your git config)
+```
+
+Each sign-off tier that was skipped (for example a placeholder `root@localhost`
+email) adds a `Skipped <tier>: <reason>` warning. Owner launches print no such
+line. See [Sign-off identity](./contributing-to-others.md#sign-off-identity) for
+the full order.
+
+When that email is a personal address (not a GitHub
+`…@users.noreply.github.com` address) that you have not confirmed for the
+project, a launch from a terminal asks once, before anything is launched:
+
+```
+This contribution will be signed off as Jane Doe <jane@doe.dev> (from your git config). This email will be public in owner/repo's history. Use it? (y/n) ‣ n
+? How do you want to sign off this launch?
+❯ Sign off with your GitHub private address (583231+jane@users.noreply.github.com) for this launch
+  Cancel
+```
+
+`y` is remembered for the project. The private address applies to this launch and
+the plan's retries; your next launch asks again. Cancel launches nothing and exits
+non-zero. Without a terminal (or with `--yes`, or from the `/hula-launch` skill) the
+launch does not wait; it prints one warning after `Signing off as …`:
+
+```
+⚠ Sign-off email will be public: this contribution signs off as Jane Doe <jane@doe.dev> (from your git config), and that email will be public in owner/repo's history. Run hula launch from a terminal to confirm it once, or set your GitHub private address as your sign-off email at <server>/dashboard/notifications.
+```
+
+`hula plan` started in a terminal with `contributionMode: true` asks the same
+question before the plan is created; without a terminal it prints the warning on
+stderr.
 
 Selected options:
 
@@ -539,6 +661,11 @@ only on demand — default `hula info` output is unchanged.
   (checkout / sandbox init / install), a `verification could not run: <reason>
   (task <id>)` line is printed above the assessment and the confidence number is
   left unchanged (never blanked). `--raw` then emits `{ assessment, verifyError }`.
+  When the newest launch ran out of its time budget before verification, the
+  plan page's note is printed word for word above the assessment (e.g. `This
+  launch ran out of time before verification — a verification run was queued
+  automatically (task <id>, running).`, or why no run was queued), and `--raw`
+  adds it as `budgetAutoVerify` (`{ assessment, budgetAutoVerify }`).
 - **K == 1, `--cost`** → the plan total (total tokens + total provider cost) is
   printed to stdout. With `--cost-by-stage` the per-journey-part (Planning,
   Implementation, Fix, Verify) and per-stage breakdown is appended. Missing
@@ -564,6 +691,7 @@ hula info my-feature --initial               # opens the PR body / AI summary
 hula info my-feature --lessons               # opens lessons-learned content
 hula info my-feature --verify                # prints the merge assessment to stdout
 hula info my-feature --verify --raw          # prints the assessment as one JSON line
+hula info my-feature --verify --raw          # after a time-out: {"assessment":…,"budgetAutoVerify":{"outcome":"queued",…,"note":"This launch ran out of time…"}}
 hula info my-feature --cost                  # prints total tokens + total provider cost
 hula info my-feature --cost --cost-by-stage  # also prints the per-part / per-stage breakdown
 hula info my-feature --clientSessionId       # prints the launching session id (plain)
@@ -691,7 +819,7 @@ A plan with no criteria or cases still shows no proven share.
 ```bash
 hula e2e status <trackingName>
 hula e2e record <trackingName> --case <index|text> --status <pass|fail|not-testable> --evidence "<what ran>"
-hula e2e run <trackingName> [--cases <list>]
+hula e2e run <trackingName> [--cases <list>] [--local | --remote] [--yes] [--prompt-timeout <s>]
 ```
 
 | Flag              | Description                                                        |
@@ -700,6 +828,10 @@ hula e2e run <trackingName> [--cases <list>]
 | `--status <s>`    | (record) `pass` \| `fail` \| `not-testable` (default `pass`)      |
 | `--evidence <t>`  | (record) **Required, non-empty** — what you executed to prove it  |
 | `--cases <list>`  | (run) Comma-separated case selectors (default: every case)        |
+| `--local`         | (run) Run locally without asking                                   |
+| `--remote`        | (run) Queue a remote run (Verify now; counts toward 3 runs per commit) instead of running locally |
+| `--yes`           | (run) Run e2e commands saved on HubLaunch without asking first, and run locally without asking (never uploads secrets) |
+| `--prompt-timeout <s>` | (run) Seconds before a question picks its default (default 10; `0` = pick it at once) |
 | `--url <url>`     | Hula server URL (overrides config)                                |
 | `--api-key <key>` | Hula API key (overrides config)                                   |
 
@@ -721,6 +853,30 @@ are shown and need a confirmation, or `--yes`, before they run) — with
 (and the JUnit file when `junitReport` is set), and records each row that names a
 selected case (`pass` / `fail`; `⏭` as `not-testable`), printing `recorded=<n>`.
 With nothing configured it exits 1 and says to run `hula e2e setup`.
+
+Before any of that, `hula e2e run` reads why the plan is below 100 — the reasons
+the server diagnosed on its own after the last run or push (`GET
+/api/v1/plans/:id/findings`; an older server without it is skipped silently) —
+and prints each open one as `• <reason> — <what to do>`. Then, in this order:
+
+1. **Missing secret names.** A name the project's Shared run variables supply is
+   skipped; a reserved name or one that is empty in `.env` is reported and never
+   saved; a name with a value in `.env` is offered for saving. For a name missing
+   everywhere, a terminal run asks `Type values for N name(s) now? [y/N]` and reads
+   each value with a hidden input (used for this run only).
+2. **One save question** (default **no**): `Save A (from .env), B (typed) to your
+   HubLaunch secrets so remote runs have them? [y/N]`. Only `y` uploads — the same
+   way `hula credentials sync` does — then the CLI re-checks the setup and tells
+   the server which names it fixed (the server re-diagnoses before closing them).
+   A timeout, Enter, `n`, a non-TTY run, `--yes` or `--prompt-timeout 0` uploads
+   nothing, and the run continues either way. Values are never printed.
+3. **Local or remote.** When a remote run can start, a terminal shows
+   `Run e2e locally or remotely? [L]ocal / [r]emote — local in 10s…`; `r` queues
+   Verify now (`Remote run queued at <sha> — follow it with hula e2e status <plan>`;
+   a refusal such as `3 of 3 runs used for this commit` is printed and exits 1),
+   anything else runs locally. `--local`, `--remote`, `--yes`, `--prompt-timeout 0`
+   and a non-TTY run never ask (non-TTY runs locally unless `--remote`). Ctrl-C at
+   a question restores the terminal and exits 130.
 
 `hula e2e status` lists every case with its state (`proven`/`failed`/
 `not-testable`/`unproven`) and provenance (source · actor · short sha · time),
@@ -815,7 +971,7 @@ must be ticked before Approve can merge; after the merge the plan reads
 `postMerge` ("Merged — your steps") until you finish the after-merge checklist.
 
 ```bash
-hula steps my-plan                    # list the three groups (before merge / after merge / agent)
+hula steps my-plan                    # list the groups (before merge / deferred / after merge / agent)
 hula steps add my-plan --phase postMerge --actor user --text "Announce the change" --why "customers asked"
 hula steps add my-plan --phase postMerge --actor ai --text "Re-run the production smoke test"
 hula steps done my-plan <stepId> ...  # tick your steps
@@ -823,7 +979,13 @@ hula steps ok my-plan --permit <id>   # finish the after-merge checklist; --perm
 hula steps resume my-plan             # re-run stalled after-merge testing
 ```
 
-`<plan>` is a tracking name or an issue number in the current project
+The list prints "Before merge — your steps", then "Deferred — your steps" (steps
+someone put off with "Defer and merge" or `hula approve --defer-steps`; an open
+one reads `[deferred]`, with its note on the next line), then the after-merge
+groups. A deferred step no longer blocks the merge and does not hold the plan
+open after it; tick it with `hula steps done` once it's done.
+
+`<plan>` is a tracking name, an issue number or a plan id in the current project
 (`--project owner/repo` to pick another). Steps you add are recorded as yours
 (`source: person`). Agent steps are never run without permission: `hula steps
 ok` ticks nothing implicitly — it refuses (listing the open steps) until every
@@ -859,7 +1021,7 @@ hula waits remove phase-3 pr:acme/api#42             # remove a wait (recorded: 
 | `--url <url>`            | Override the hula-project server URL  |
 | `--api-key <key>`        | Override the API key                  |
 
-`<plan>` is a tracking name or an issue number in the current project
+`<plan>` is a tracking name, an issue number or a plan id in the current project
 (`hula waits list <plan>` is the same as `hula waits <plan>`). Each wait is
 `kind:ref`:
 
