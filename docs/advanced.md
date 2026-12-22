@@ -308,8 +308,8 @@ When you omit a step's `model` override (see next section), the server uses a pe
 
 | Step tier | `claude` | `openai` | `openrouter` |
 | --- | --- | --- | --- |
-| implementation, bugfix, mergeConflict | `claude-opus-5-5` (effort `xhigh`) | `gpt-5.6-sol` | `openrouter/auto` |
-| findBugs review, lintfix, build, summary, verify | `claude-sonnet-5-5` (effort `high`) | `gpt-5.6-terra` | `openrouter/auto` |
+| implementation, bugfix, mergeConflict | `claude-opus-5-5` (effort `xhigh`) | `gpt-5.6-sol` | `anthropic/claude-sonnet-5.5` |
+| findBugs review, lintfix, build, summary, verify | `claude-sonnet-5-5` (effort `high`) | `gpt-5.6-terra` | `openai/gpt-5.6-terra` |
 
 > **Note:** By default all pipeline steps in a single launch use the same global provider. You can run an individual step on a *different* provider with the per-step `steps.<step>.provider` override (see [per-step provider](#per-step-provider-run-the-verify-step-on-a-different-provider) below) — e.g. write the code with one provider and run the verify/merge-assessment step on a stronger or cheaper one. From the **dashboard** launch card this is fully supported today; from the **CLI** the `provider` field validates but supplying the matching provider key from a config file is a follow-up.
 
@@ -629,7 +629,7 @@ end-user test steps.
 
 **The merge bar is fixed at 100.** A plan is mergeable (verdict `ready`, the
 approve gate passes, auto-merge eligible) only when every before-merge
-requirement is proven — its status then reads `Ready to merge`; anything lower
+requirement is proven — its status then reads `Ready to merge (100/100)`; anything lower
 reads `needs review (N/100)`. A failed requirement or check caps the number at
 99.
 
@@ -645,6 +645,21 @@ commit, a person ticks its step (a `not-testable` case), or it is struck. The
 count never gates anything, and it disappears once every after-merge check is
 confirmed. (The API still returns the older display-only "confirmed" share for
 older clients; current clients do not print it.)
+
+**Repo gates are not cases.** Your repo's type-check, lint, unit-test sweep and
+build (and "no new test files collected") are proven by HubLaunch's own check,
+build and regression stages at the PR head on every launch, so a plan never
+carries a case that only says they stay green. `not-testable` is only for what
+a person must check. A runnable case that re-runs a whole gate
+(`pnpm unitTest`, a full test sweep) is not written either: it exceeds the
+per-case time budget (about two minutes per script case), so it times out and
+proves nothing. `hula plan validate-cases` warns about a case of any driver
+that only restates a repo gate (an error with `--require-run-fields`). On older
+plans such a case, when it timed out, was skipped or is `not-testable`, gets no
+pre-merge step when those stages passed, a clearer `Run yourself: …` step when
+one failed, did not run or is not set up, and an older open step for it is
+closed as `passed` with the evidence `proven by run <sha7>: GATE-…`. A case
+whose own result is a failure keeps its normal step.
 
 `mergePolicy` in `hublaunch.config.js` controls auto-merge for the repo:
 
@@ -701,7 +716,11 @@ servers that don't produce an assessment report `unavailable` and prompt.
 
 ### A note on server-side auto-merge
 
-`autoMerge: true` lets the **server** merge a `ready` PR for you. Those merges
+With auto-merge on, the **server** merges a plan by itself once it reaches 100 —
+alone, or in a batch tested together with the other waiting plans, one batch at a
+time per project (see [Automatic batches](#automatic-batches)). It follows the
+project's **Auto-merge** setting on the dashboard and each plan's own choice
+(**Project default / On / Off** on its page). Those merges
 happen remotely, so they do **not** run the local `afterMerge` hook and do
 **not** fast-forward your local `main`. Run `hula approve` later (it will see the
 PR already merged) or `git pull --ff-only` to catch your local checkout up.
@@ -1182,6 +1201,136 @@ removing the wait (project members only, recorded in the audit log) is the only
 way through. A merge done directly on GitHub is not blocked, but the plan is
 marked **merged out of order**. See [`hula waits`](commands.md#hula-waits) for
 the full reference.
+
+#### Batch merge
+
+When several plans are ready at once, merging one makes the others conflict, and
+each conflict fix moves a branch and repeats the long end-to-end run. A **batch**
+proves several ready plans together and merges them with one click:
+
+1. On a project's **Active** list, when two or more plans can join a batch, a card
+   at the top reads **"N plans can be merged together"**, with a ticked checkbox per
+   plan and **Start batch**. A plan can join when its pull request is open and
+   HubLaunch built it, it reached 100 at least once, and it is not archived, a
+   contribution plan, a batch, or already in a batch. A plan with a before-merge
+   step a person still has to do can join too, marked *"1 step for you before
+   merge"*: the batch's Merge asks for those steps once. Merge conflicts never keep a
+   plan out of a batch — a batch exists to fix them once. Under the plans, a **Left
+   out** list names every plan that reached 100 at least once but can't join, each
+   linking to its page with the reason (for example *"Its pull request is
+   closed."*). When fewer than two plans can join but some plan at 100 was left out,
+   the card reads **"No batch can start yet"** with only the **Left out** list and
+   no **Start batch**. No card shows when fewer than two qualify and nothing is left
+   out (or the only plan at 100 is the one left out), or when the project already
+   has a batch that is not merged or closed. A plan that never reached 100 is never
+   listed.
+2. **Start batch** creates the batch — a plan of its own named
+   `batch-<yyyymmdd>-<n>`, with its own branch, pull request, runs and Approve. One
+   run merges every member into that branch, in merge order (a plan after the plans
+   it waits for, then the plan that reached 100 first), with **one merge commit per
+   member** (`Batch <batch>: merge <member>`). A conflict between members is fixed
+   once, by the same agent step the merge-time conflict fix uses. The run writes
+   `.hublaunch/plans/batches/<batch>.md`, whose test cases are every member's
+   before-merge cases renumbered from 1 (each keeps `memberPlan` and
+   `memberIndex`), opens the batch pull request (`Batch: <member>, <member>, …`)
+   and then checks, builds, runs the regression and end-to-end tests and assesses
+   the batch like any plan. A merge-order wait on a plan outside the batch refuses
+   the start, naming that plan.
+3. While a plan is in a batch it reads **In batch `<name>`**, and its own Approve
+   (dashboard or `hula approve`) is refused with *"This plan is in batch `<name>`.
+   Merge the batch, or take this plan out of it first."*
+4. Below 100, the batch gets **one fix round** (a change run on the batch branch
+   with the failing cases as the request). If it is still below 100 and every
+   failing case names a member, those members are taken out (recorded in the audit
+   log) and the batch is rebuilt **once** from the rest. A failure that names no
+   member (the check, build or regression stage) takes nobody out. On the batch
+   page, **Take out** removes a member at any time before the merge; with fewer
+   than two left the batch is closed.
+5. If a member's branch moves after the batch was built, the batch reads **out of
+   date**, can't be approved, and its page offers **Rebuild**.
+6. **Approve** on the batch removes every member's case folder and the batch plan
+   file in one clean-up commit, then merges with a **merge commit** — never a
+   squash — so every member's commits stay visible and GitHub marks every member
+   pull request merged by itself. Each member is then recorded merged at the
+   batch's merge commit and its after-merge steps start. A repository that does not
+   allow merge commits gets *"This repository does not allow merge commits, which a
+   batch needs so each plan stays visible. Allow merge commits in the repository
+   settings, then merge again."* and nothing is merged.
+
+**When a batch is stuck.** When a batch stops below 100 and HubLaunch has nothing
+left to try (its run failed, the fix round or the rebuild could not start, no member
+can be taken out, both tries are used, or the batch was closed), every project member
+gets **one** bell notification, with a desktop/phone popup when desktop alerts are on:
+*"Batch `<name>` is stuck at `<score>`/100 — `<n>` blockers"* (or *"Batch `<name>` was
+closed below 100"*). It says why the batch stopped and lists the batch's "Why this is
+not 100" reasons in three groups: **Needs you** (a missing secret, a note, a person's
+check — each with what to do), **HubLaunch cannot fix this** (for example end-to-end
+tests that could not run, or all runs used) and **Still failing after HubLaunch's
+tries**. It also names up to 10 plans at 100 that are waiting behind the batch.
+Clicking it opens the batch's plan page. It is sent once per batch head commit: a
+retried run end sends nothing more, and a new push or rebuild that gets stuck again
+notifies again. An automatic batch counts too: when HubLaunch closes it after both
+tries (taking out the plans whose cases fail) the notice is *"Batch `<name>` was closed
+below 100"* and names those plans; one it keeps as needing a person is announced as
+stuck.
+
+The REST API mirrors the offer and the start: `GET` and `POST
+/api/v1/projects/<projectId>/batches` (see `API.md`).
+
+##### Automatic batches
+
+With auto-merge on, nobody has to press Start batch or Merge:
+
+1. **The settings.** A project that has never answered shows a card at the top of
+   its Active list: **"Merge plans by themselves when they reach 100?"** with
+   **Turn on** and **Keep off**; either answer is kept and the card never shows
+   again (the project settings' **Auto-merge** switch stays the place to change
+   it). A plan's page offers **Auto-merge: Project default (on|off) / On / Off**.
+   A plan's own On or Off wins; with **Project default** it merges by itself only
+   when the project's setting is on and its stage and risk rules allow it (the
+   `Auto-merge:` reason `hula approve` prints). A batch merges by itself when its
+   own choice is On, or when every plan in it does.
+2. **What happens next.** When nothing is being tested for a project, HubLaunch
+   looks at every waiting auto-merge plan: none → nothing; exactly one, at 100 at
+   its current head and with no conflict → it is merged directly; one with a
+   conflict, or no longer at 100 at its head → a **batch of one** (the batch run
+   fixes and re-tests it); two or more → one batch of all of them (at most 10, in
+   merge order; the rest wait for the next one). It runs when a plan first
+   reaches 100, when a batch run ends at 100, when a batch is merged, closed or
+   taken apart, when a setting changes, when a before-merge step is ticked or
+   deferred, and every 10 minutes as a safety sweep. Two of these at the same time
+   still start exactly one batch.
+3. **Merging.** A batch at 100 that is not out of date is merged without a click —
+   also after its merge-time conflict fix ended resolved and its re-check reached
+   100. Every automatic merge goes through the same Approve checks (merge-order
+   waits, before-merge steps, the merge bar at the current head); it never uses
+   "merge anyway". A batch with a plan that is not auto-merge shows which plans
+   and an **Auto-merge when ready** button (it sets the batch to On, and merges it
+   at once when it is already at 100); otherwise its page reads **Merges by itself
+   at 100**. An automatic batch whose plan moved is rebuilt by itself once no run
+   of it is active.
+4. **Other merges wait.** While a batch is tested, Approve on a plan outside it
+   (in the dashboard or `hula approve`) is held with *"Batch `<name>` is being
+   tested. This plan will join the next batch. Merging it now can add a conflict
+   and make the batch test again."* — the plan's status reads **Waiting for batch
+   `<name>`**. **Merge anyway** in the dialog, or `hula approve <plan> --anyway`,
+   merges it and records who did. This applies to batches a person started too.
+5. **A batch that can't reach 100.** After its fix round and its rebuild, an
+   automatic batch still below 100 is closed when the failing cases name plans:
+   those plans are kept out of automatic batches until their branch changes (their
+   page says *"Taken out of batch `<name>`: `<cases>`. It joins a batch again after
+   its branch changes."*), the batch pull request is closed with a comment naming
+   the cases, and the other plans start the next batch. A failure that names no
+   plan (the check, build or regression stage) keeps the batch and marks it as
+   needing a person; other plans can still be merged with Merge anyway.
+6. **Who it acts as.** An automatic merge or start acts as the person who set the
+   plan to On, else the person who last set the project's auto-merge. With nobody
+   to act as, or when that person has no access to the repository, nothing
+   changes and the plan page shows **"Auto-merge did not run: `<reason>`"** until
+   the next automatic action succeeds.
+
+Every automatic action writes an audit row (`batch_auto_started`,
+`auto_merge_done`, `auto_merge_skipped` with the reason, `merge_anyway_during_batch`).
 
 ### Dashboard sync
 
