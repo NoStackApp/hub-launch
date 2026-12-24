@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Tick off an agent step you or Claude already did.** `hula steps done <plan> <stepId> --note "what you checked"` now records an after-merge agent step ("I permit an agent to …") as done outside HubLaunch, so it never runs (or is paid for) again; `--failed` records a failure (it needs `--note`, and prints how to start a fix plan: `hula steps ok`, then `hula steps resume`). `hula steps undo <plan> <stepId…>` reverts a mistaken tick, and `hula todo --done <id> --note "…"` works too. `hula steps <plan>` shows `done outside HubLaunch by @login` and the note for such steps and, while an agent step is open, ends with `Did an agent step yourself? hula steps done <plan> <stepId> --note "what you checked"`. A person's step still ticks without a note. Needs the matching server.
+- **`/hula-tick`** — a new chat command: name a finished step in ordinary words and Claude finds it, ticks it with a note and says exactly what it ticked (`hula steps undo` reverts it). Unlike the other hula commands, Claude may use it by itself right after doing a step; `/hula-plan`, `/hula-fix`, `/hula-followup`, `/hula-approve`, `/hula-status` and `/hula-help` point to it.
+- **Smoke checks can run last on a batch: `"onBatch": "last"`.** On a batch run (a plan in `.hublaunch/plans/batches/`, or a tracking name or branch `batch-<yyyymmdd>-<n>`), `hula e2e run` holds such a check back, runs the plan's cases first, then runs it once — only when no earlier stage (`HULA_E2E_EARLIER_FAILED`), other smoke check, e2e command or plan case failed. Otherwise its row is skipped and says why (e.g. `not run: regression did not pass. …`). A held check that fails makes the run FAIL; one that could not run (out of time, not testable) gets a report warning. Plan runs are unchanged. `hula e2e smoke <runId>` holds it back, `hula e2e cases <runId>` runs it.
+- **`hula info --verify` shows the automatic fix rounds.** When a launch ended below 100, the plan page's sentence is printed word for word (e.g. `Fixing automatically: round 1 of 2 (task …) is working on 3 reasons.` or `Automatic fixing stopped after 2 of 2 rounds. 1 reason still needs you.`), and so is an end-to-end setup problem the sandbox reported before coding. `--raw` adds them as `autoFix` and `e2eSetupProblem`.
+- **`hula submit-upstream` waits for an automatic fix round.** A contribution plan below 100 now gets automatic fix rounds while its pull request is a draft on your fork (none after it is submitted upstream). While a round is queued or running, `hula submit-upstream` is refused with `Not submitted: HubLaunch is running an automatic fix round on this pull request …` — wait for the round to finish, or stop the run, then submit again.
+- **`hula e2e run` runs a plan's parallel-safe cases at the same time**, on your computer and in the sandbox, with the same rules as the sandbox's case runner: a case starts only when its expected memory fits (on a laptop: free memory minus a reserve), up to `HULA_E2E_MAX_PARALLEL` (else 4) at once, one nested launch at a time, longest first; other cases run alone afterwards, and rows stay in case order. The run says up front how many cases will run at once. A case that fails alongside others but passes alone is a fail ("not independent — …"). Each case gets its own `HULA_E2E_CASE_TOKEN`, and the report adds `ran N case(s), up to K at once, …` plus the stats the next run uses. Turn it off with `--no-parallel` (also on `hula e2e cases <runId>`), `HULA_E2E_PARALLEL=0` or `e2e.parallel: false`.
+
+### Changed
+
+- **Sandbox runs no longer build and run your full regression twice.** The coding session now runs the check command and the tests related to its change, and leaves the full build and full regression (the `RALPH_BUILD_COMMANDS` / `RALPH_REGRESSION_COMMANDS` blocks in `ralph.md`) to HubLaunch, whose own stages still run them on the final code and start a fix session when one fails. A `ralph.md` that holds the same command block twice now runs each command once per attempt; a command written twice inside one block still runs twice. Each install, check, build and regression stage logs `[stage-time] <stage> seconds=… peakUsedMiB=… limitMiB=… result=passed|failed|not-run`. Set `defaults: { fullGatesOnce: false }` in `hublaunch.config.js` to have the session run everything itself again.
+- **Coding runs at Claude effort `high` by default, planning stays at `xhigh`.** With no effort configured, the coding session, automatic fix rounds, bug fixing and merge-conflict fixing now run at `high` instead of `xhigh`, which makes them faster and cheaper; planning keeps `xhigh`. The model does not change. A `steps.implementation.effort` you set still applies to coding and planning, so set it to `"xhigh"` to keep the previous behaviour.
+
+### Fixed
+
+- **`hula e2e run` runs a batch's cases.** Each case in a batch plan now runs from the folder of the plan it came from. Before, every one was skipped with `script must live under .hublaunch/e2e/cases/<batch>/`, and showed up as a step to verify by hand.
+- **`hula contribution link` accepts a plan built on a fork of the PR's repo.** Plans launched before contribution mode (such as outreach demos) were always refused with `Plan <name> is not a contribution plan`. Now, when the plan's project is a GitHub fork of the PR's repository, the link is accepted, the plan becomes a contribution plan and the CLI prints `<plan> is now tracked as a contribution plan.` Any other plan is still refused, with the reason (`… is not a fork of <owner>/<repo>`).
+
+## [1.51.0] - 2026-12-22
+
+### Highlights
+- **Run end-to-end tests on your own computer.** `hula e2e run <branch | PR#> --local` (or the `/hula-e2e` skill) starts your app, runs smoke checks and the plan's cases, prints the report, comments it on the PR when post-report is on, records the results on HubLaunch when you're logged in, and cleans up, also on Ctrl-C. Optional hooks in `.hublaunch/hooks/` (`e2ePrepare`, `e2eDriver`, `e2eCleanup`) plug in a preview deploy or your own case runners. The sandbox runs the same pipeline (`--ci`).
+- **`hula e2e run` explains why a plan is below 100.** Before running, it helps fix missing e2e secrets, then asks whether to run locally or remotely.
+- **Batch merge in `hula approve`.** It refuses a plan that's in a batch and waits while a batch is being tested (`--anyway` merges regardless). `--defer-steps [--defer-note "…"]` merges now and defers the open pre-merge steps.
+
+### Also new
+- `hula contribution link <plan> <upstream-pr-url>` attaches an upstream PR you opened yourself. `hula info --verify` shows its stage.
+- `api` e2e cases can send a non-admin key with `"key": "non-admin"`.
+- `e2e.parallel: false` turns off running e2e cases in parallel in the sandbox.
+- `hula plan validate-cases` warns about cases that only repeat a repo gate (type-check, lint, unit tests, build), `cli` cases whose script is a shell command, and `requiresEnv` names the runner already supplies.
+- `hula approve` keeps a server-tracked plan after merging, and `hula steps` finds any plan and lists deferred steps. `hula view` shows the Scheduled stage. `hula info` says when auto-verify stopped because of budget.
+- A local `hula e2e run` reports how long the E2E run took.
+- `hula contribute --scout` counts Node 26 as a sandbox runtime.
+
+### Before you upgrade
+- `hula e2e run --cases` now takes a cases JSON file (only for plans without cases), and the comma-separated case selector is gone. Use `hula e2e record` to record a single case.
+- `hula e2e run` no longer calls a repo's `.github/scripts/hula-e2e-run.sh`.
+- New config keys `e2ePrepare`, `e2eCleanup`, `e2eDriver` and `e2e.parallel`: older CLIs reject configs that use them.
+
+### Fixed
+- `hula contribute` recovers when your HubLaunch login can't fork the repo.
+- Contribution compliance no longer fails "No regression" because of unrelated numbers in test output.
+
+## [1.50.1] - 2026-12-10
+
+### Changed
+- **`hula launch` and `hula upload` warn when the plan has no End-to-End Test Cases block** (they still launch/upload). A launched run now writes the missing block from the plan's acceptance criteria before any code, so its end-to-end stage can prove something.
+- **Local planning (`/hula-plan`, `/hula-followup`, `/hula-confirm`) now ends by running `hula plan validate-cases --require-run-fields`** and fixing a missing or invalid cases block before it finishes.
+- **Contribution runs now sign off with your clone's git identity by default** (`git config user.name`/`user.email`); `hula launch` prints `Signing off as …` and `hula contribute` previews it. A dashboard retry signs off the same way as the plan's launch from its clone. An account setting still overrides it; placeholder identities (`root@localhost`, `example.com`, "Your Name") are skipped. See [Sign-off identity](./docs/contributing-to-others.md#sign-off-identity).
+- **Contribution runs ask once per project before publishing a personal sign-off email** — `hula launch` / `hula plan` in a terminal ask before using a non-noreply email; decline to use your GitHub private address for that launch or cancel; non-interactive launches warn; the account card's Forget also clears the confirmation.
+
+## [1.50.0] - 2026-12-08
+
+### Changed
+- **The npm install now needs Node.js 22 or newer.** `hub-launch` declares `engines.node` `>=22` (was `>=18.0.0`) because Claude Code, which `hula` drives, needs Node.js 22+. The curl install still needs no Node.
+- **OpenRouter runs now default to `anthropic/claude-sonnet-5.5`.** Implementation, bug-fix and merge-conflict steps without a `model` override use it instead of `anthropic/claude-sonnet-4.5`. It's newer and cheaper ($2/$10 per 1M tokens instead of $3/$15). Other steps still default to `openai/gpt-5.6-terra`. Set `steps.<step>.model` to pick a different model.
+- **Executions only notify on failure.** One-off, scheduled and Error Watcher runs no longer send "completed" or "cancelled" messages to Slack, webhooks or the bell. A failed run still sends one `failed` message. Plan runs are unchanged.
+- **Repo gates are no longer plan cases.** Type-check, lint, unit-test and build results are proven by HubLaunch's own check, build and regression stages, so a `not-testable` case that only says they stay green no longer becomes a "confirm manually" step that blocks `hula approve`. `hula plan validate-cases` warns about such a case (an error with `--require-run-fields`).
+
+## [1.49.2] - 2026-12-02
+
+### Fixed
+- **Contribution runs no longer stop on a false duplicate.** The duplicate check now searches the upstream repository, a `gh` error (such as a fork with issues disabled) never counts as a match, and only an open upstream pull request stops a run; matching issues are listed as related. To go ahead anyway, use `hula launch --allow-duplicate` or the plan page's "Continue even if a similar pull request is already open upstream" switch, which stays on for that plan.
+- **The fork draft PR targets the right base.** `hula upload --branch <name> --base <branch>` cuts the plan branch from `origin/<branch>` (the `/hula-plan` skill passes its `--base`). A plan-only branch on the wrong base is re-cut; in contribution mode a branch with other commits is refused and left alone. In a contribution clone, a base missing on your fork is created there from `upstream`. `hula submit-upstream` opens the PR on the real upstream repository, not on your fork.
+- **Lint-fix leaves unrelated code alone in contribution runs.** Check failures that already existed at the base commit are reported as `pre-existing (unchanged)` and not fixed. Lint-fix gets only the new failures, and its edits outside the change's files are reverted.
+
+### Changed
+- **A failed contribution rule still gives you a draft PR and a score.** The fork draft PR opens with a "Not ready to send upstream" list at the top, e2e and scoring still run, and **Submit upstream** re-checks the PR and refuses until the rules pass. Fix Scope, DCO sign-off, changelog, AI disclosure and discuss-first on GitHub; other rules need a relaunch.
+- **Contribution commit message and sign-off.** The squashed commit uses the plan's optional `## Commit message` section, or the plan title over the agent's own commit body. A new **Sign-off identity** account setting (name and email) authors and signs off contribution commits; it defaults to your GitHub noreply address. The DCO check now requires a sign-off with that identity on every commit.
+
 ## [1.49.1] - 2026-11-30
 
 ### Changed
