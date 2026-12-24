@@ -28,6 +28,15 @@ detailed implementation plan with acceptance criteria. It then validates the
 plan until it stands completely on its own — no hidden chat context — and asks
 one question: **ready to launch?**
 
+If your project has **Launch plans automatically once written** switched on (the
+project's Settings page on HubLaunch, or `hula project set auto-launch-plans on`),
+even that question goes away: when you confirm what HubLaunch understood, the
+assistant tells you the plan will launch once written, then writes it, checks it
+and launches it. It still asks when a plan is too big for one pull request or
+when it needs an answer only you can give. To see one plan before it launches,
+use `/hula-plan --review` — it always waits for your yes. The setting is off by
+default, and it is not the backlog's auto-launch.
+
 #### Remote planning
 
 In Claude Code, `/hula-plan` defaults to **remote** planning: the exhaustive
@@ -40,9 +49,10 @@ session dies). The sandbox runs the same honest assessment as local `/hula-plan`
 so `/hula-followup` shows it first — titled by its overall score, with a
 proceed / safer-alternative / stop question when any category scores low and a
 one-time offer to save the inferred project goals on HubLaunch. After you confirm the
-understanding, you choose: **plan locally**
-(you approve the plan before it launches) or let **HubLaunch draft the plan and
-launch it automatically**. Pass `--local` to force today's all-local flow (also
+understanding, you choose: let **HubLaunch draft the plan and launch it**
+(`go`), **write the plan in this chat** and launch it as the project is set up
+to (`local`), or **write it here and wait for your yes** (`review`). "Local"
+only says where the planning happens. Pass `--local` to force today's all-local flow (also
 the default in harnesses other than Claude Code, and whenever `--pr` is used);
 pass `--remote` to force remote. Local planning still backs up its context,
 answers, understanding, and plan text to the dashboard when the repo is
@@ -167,9 +177,13 @@ check that can only run after merge, a clean-up) — which run only once you tic
 env var, a manual end-user check, an uncovered flow) and from after-merge test
 cases, and carries them on the plan's row: the plan reads "Merged — your steps"
 until you finish the checklist, then "Testing after merge" while permitted agent
-steps run. **`hula steps <plan>`** lists and ticks them (`add`, `done`, `ok`,
-`resume`); **`hula todo`** lists your open steps across projects (also at the end
-of `hula info`); `hula todo --done <id>` ticks one off.
+steps run. **`hula steps <plan>`** lists and ticks them (`add`, `done`, `undo`,
+`ok`, `resume`); **`hula todo`** lists your open steps across projects (also at the end
+of `hula info`); `hula todo --done <id>` ticks one off. Did an agent step yourself
+(a local Claude ran the after-merge check)? `hula steps done <plan> <stepId> --note
+"what you checked"` records it as done outside HubLaunch so it never runs (or is
+paid for) again — `--failed` records a failure, `hula steps undo` reverts a
+mistake, and in chat `/hula-tick` does it for you.
 
 ## Why it's different
 
@@ -230,7 +244,7 @@ That's the only time you'll meaningfully touch the `hula` CLI: the rest of it
 exists mostly for your agent to call on your behalf.
 
 **Requirements:** the GitHub CLI (`gh`) authenticated via `gh auth login`
-(plus Node.js ≥ 18 only if you install through npm — the curl install needs no
+(plus Node.js ≥ 22 only if you install through npm — the curl install needs no
 Node), and an LLM provider credential for the sandbox agent — bring
 your own model: Claude (subscription Pro/Max or an Anthropic API key), OpenAI, or
 400+ models via OpenRouter. Pick one during `hula init`. See
@@ -407,8 +421,9 @@ they're there when you want them:
 | `/hula-verify`   | Full verification report, criterion by criterion, displayed in chat (`--post` to add it to the PR) |
 | `/hula-info`     | Peek at a run: live logs, PR diff, initial summary, lessons                          |
 | `hula reassess`  | Recompute a plan's merge confidence from **all** its evidence (sandbox run + /hula-e2e + local + CI) and print the result (`hula reassess <trackingName>`) |
-| `hula steps`     | A plan's before/after-merge steps: list, `add`, `done`, `ok` (finish the after-merge checklist), `resume` |
-| `hula todo`      | Your open plan steps across projects — the to-dos before / after merge (`--project`, `--done <id>`) |
+| `hula steps`     | A plan's before/after-merge steps: list, `add`, `done` (`--note` / `--failed` for an agent step you did yourself), `undo`, `ok` (finish the after-merge checklist), `resume` |
+| `hula todo`      | Your open plan steps across projects — the to-dos before / after merge (`--project`, `--done <id> [--note "…"]`) |
+| `/hula-tick`     | Tick off a plan step you or Claude already did, with a note — Claude uses it by itself after doing a step (`/hula-tick [plan] <which step> [--failed]`) |
 | `/hula-explain`  | Show (or generate) a plan's plain-language explanation — what problem it solves and how |
 | `/hula-status`   | Resume digest — what changed server-side (stage, PR/merge, deploy, archived) for this chat's plans since you last worked here |
 | `/hula-launch`   | Launch a plan manually (normally offered automatically after `/hula-plan`)           |
