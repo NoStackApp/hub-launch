@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`hula e2e prepare` finds the plan of a branch you have not checked out.** It searched your own checkout instead of the run's copy of the branch, so for a branch such as `fix/name` it reported no plan and left the plan's test cases out of the run.
 - **`hula e2e run` runs a batch's cases.** Each case in a batch plan now runs from the folder of the plan it came from. Before, every one was skipped with `script must live under .hublaunch/e2e/cases/<batch>/`, and showed up as a step to verify by hand.
 - **`hula contribution link` accepts a plan built on a fork of the PR's repo.** Plans launched before contribution mode (such as outreach demos) were always refused with `Plan <name> is not a contribution plan`. Now, when the plan's project is a GitHub fork of the PR's repository, the link is accepted, the plan becomes a contribution plan and the CLI prints `<plan> is now tracked as a contribution plan.` Any other plan is still refused, with the reason (`… is not a fork of <owner>/<repo>`).
 
