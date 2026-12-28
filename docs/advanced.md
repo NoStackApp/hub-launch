@@ -1314,7 +1314,16 @@ proves several ready plans together and merges them with one click:
    `hula approve` show the split: *Re-run: 1, 2; carried: 3, 4 (from
    b-plan@abc1234); new: none*, or *Re-run: all 4 (the merge changed package.json
    (manifest/lockfile) in b-plan)*.
-6. **Approve** on the batch removes every member's case folder and the batch plan
+6. **Approve waits while the batch is tested.** Until the batch's run (check,
+   build, regression, e2e, assessment) finishes there is no score, so the Approve
+   button reads **Testing…**, is greyed out, and says on hover *"This batch is
+   still being tested (started 4 min ago). You can merge it when the test
+   finishes."* — the same for a single plan whose run is queued or running.
+   Nobody can merge it meanwhile: there is no merge anyway, the server refuses
+   (`run-active`) even from a page opened before the run started, and `hula
+   approve` prints the same sentence and exits 1 (`--force` / `--anyway` don't
+   get past it). When the run ends, Approve and the normal merge bar come back.
+7. **Approve** on the batch removes every member's case folder and the batch plan
    file in one clean-up commit, then merges with a **merge commit** — never a
    squash — so every member's commits stay visible and GitHub marks every member
    pull request merged by itself. Each member is then recorded merged at the
