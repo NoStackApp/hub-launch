@@ -36,6 +36,8 @@ Complete reference for every hula CLI command.
 | `hula init web` | — | Enable web + phone planning and sync now (`hula init web disable` turns it off) |
 | `hula plan <subcommand>` | — | Remote-planning command group (used by `/hula-plan` and `/hula-followup`); includes `plan requeue <planId\|name>` to rescue a stuck plan and `plan launch-decision` (launch or ask) |
 | `hula project set auto-launch-plans <on\|off>` | — | Launch plans written in a chat once they are written and checked, without asking again (`hula project auto-launch-plans [--json]` prints it) |
+| `hula project commands [--json]` | — | Show the project's saved test commands (setup, check, build, regression), who changed them and when |
+| `hula project set commands [--setup <line>]… [--check <line>]… [--build <line>]… [--regression <line>]… [--clear <stage>]… [--clear-all]` | — | Save the project's test commands on HubLaunch (repo writers only; never committed, never on a PR). A saved stage replaces that stage's `ralph.md` block on every run. Both take `--project <owner/repo>`, `--url`, `--api-key` |
 | `hula task requeue <taskId>` | — | Requeue a stuck `queued` task whose queue entry was lost (free; never debits a credit) |
 | `hula conflict retry <trackingName>` | — | Manually retry a plan's merge-conflict resolution (free; works even past the attempt cap). Prints the created task id; `409` when a run is active, `400` when the PR isn't conflicting |
 | `hula script <name>` | — | Run a bundled cross-platform workflow script (used by the Agent Skills) |
@@ -332,6 +334,14 @@ hula approve 123 --steps-done  # Confirm (tick) every pre-merge step, then merge
 hula approve 123 --defer-steps --defer-note "after the release"
                                # Merge now; defer every open pre-merge step (not ticked)
 ```
+
+**Still being tested.** When a HubLaunch server is configured and the plan's (or
+batch's) run is still queued or running, `hula approve` prints the server's
+sentence — *"This batch is still being tested (started 4 min ago). You can merge
+it when the test finishes."* (a plan: *"This plan is still being tested (started
+4 min ago). You can approve it when the run finishes."*) — and exits **1** without
+merging, before anything else. There is no override: `--force` and `--anyway` do
+not get past it. Run it again when the run finishes.
 
 **Pre-merge steps.** When a HubLaunch server is configured, `hula approve` first
 fetches the plan's steps — before any PR lookup, CI wait or merge — and lists
@@ -759,7 +769,10 @@ thing that caps it below the merge bar is showable test tampering. For a
 requested change (Request changes / Get to 100), only tampering added since the
 change was requested holds the score: tests the original launch already deleted or
 skipped do not, and tampering a requested run added stays held through later runs
-and recomputes until it is undone. The printed `Basis` line and proof ledger show exactly what was
+and recomputes until it is undone. Removed checks are counted as the checks a
+test makes, not as lines: rewrapping a check, turning tests into an
+`it.each([...])` table with as many rows, and moving checks word for word into a
+helper file are neutral, while deleting table rows counts as removing checks. The printed `Basis` line and proof ledger show exactly what was
 proven, failed or unproven. Ledger rows are keyed by position (`AC1`, `AC2`, …).
 Evidence whose claim starts with either that key or the criterion's own leading
 id (for example `AC112` or `AC118a`) counts toward it, and each evidence row
