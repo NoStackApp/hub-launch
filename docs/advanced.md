@@ -449,6 +449,41 @@ export const config = {
   reports it couldn't run, naming the secret. A name also listed in the top-level
   `envVars` still fails the launch, as before.
 
+### Saved test commands — check, build and regression without `ralph.md`
+
+A project can save its own **setup**, **check**, **build** and **regression**
+commands on HubLaunch (Settings → Testing → Test commands, `hula project set
+commands`, or `PATCH /api/v1/project/commands`; repo writers only, every change
+records who and when). They reach every hosted run — launch, follow-up, Verify
+now, pull request change, conflict fix and batch — contribution mode included,
+read fresh when the run starts. They travel in the sandbox environment, so they
+are never written to the work tree, never committed and never shown on a pull
+request.
+
+- **Precedence, per stage:** a saved stage > the stage's `ralph.md` block
+  (committed or AI-written) > HubLaunch's guess. A saved regression replaces the
+  whole block, `IVR_PATHS:` included, so it always runs. Stages with nothing
+  saved behave exactly as before. `RALPH_SKIP_REGRESSION=true` and the duration
+  budget still skip regression.
+- **Setup runs once** per run, in the work tree, before the coding session (or,
+  on a verify-only run, before the first of check / build / regression). Each
+  line has `RALPH_SAVED_SETUP_TIMEOUT_MIN` minutes (default 10) with stdin
+  closed; a line that starts a service must end with `&`. If setup fails, check,
+  build and regression are recorded **could not run** with the reason
+  (`a setup command failed (exit N)`), never failed or passed.
+- **Docker is "could not run":** the sandbox has no Docker. A command that fails
+  only because the `docker` CLI, the Docker daemon, testcontainers' container
+  runtime or `wp-env` is missing is recorded could not run, with a reason naming
+  Docker — unless the same output shows tests ran and failed (a PHPUnit, Jest,
+  Vitest, pytest, mocha, Go or TAP failure summary), which stays a failure. A
+  stage is could-not-run only when **every** failing command could not run; one
+  genuine failure makes it failed. Could not run never counts as a pass and never
+  starts an automatic fix round.
+- **Where the commands came from:** each run logs, per stage, whether the
+  commands were saved on HubLaunch, the repository's `ralph.md`, or an
+  AI-written `ralph.md` (a guess), and warns when saved commands replaced a block
+  the repository committed. The plan page shows the same on each gate row.
+
 ### e2e settings when launching from a git worktree
 
 A launch's `e2e` block is what that launch runs with (laid over the saved
@@ -1314,7 +1349,16 @@ proves several ready plans together and merges them with one click:
    `hula approve` show the split: *Re-run: 1, 2; carried: 3, 4 (from
    b-plan@abc1234); new: none*, or *Re-run: all 4 (the merge changed package.json
    (manifest/lockfile) in b-plan)*.
-6. **Approve** on the batch removes every member's case folder and the batch plan
+6. **Approve waits while the batch is tested.** Until the batch's run (check,
+   build, regression, e2e, assessment) finishes there is no score, so the Approve
+   button reads **Testing…**, is greyed out, and says on hover *"This batch is
+   still being tested (started 4 min ago). You can merge it when the test
+   finishes."* — the same for a single plan whose run is queued or running.
+   Nobody can merge it meanwhile: there is no merge anyway, the server refuses
+   (`run-active`) even from a page opened before the run started, and `hula
+   approve` prints the same sentence and exits 1 (`--force` / `--anyway` don't
+   get past it). When the run ends, Approve and the normal merge bar come back.
+7. **Approve** on the batch removes every member's case folder and the batch plan
    file in one clean-up commit, then merges with a **merge commit** — never a
    squash — so every member's commits stay visible and GitHub marks every member
    pull request merged by itself. Each member is then recorded merged at the
