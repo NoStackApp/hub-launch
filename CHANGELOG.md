@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`hula approve` waits while the plan or batch is still being tested.** When the server reports the plan's (or batch's) run as queued or running, `hula approve` prints the server's sentence — "This batch is still being tested (started 4 min ago). You can merge it when the test finishes." — and exits 1 without merging, before anything else. `--force` and `--anyway` don't get past it; run it again when the run finishes. See [`hula approve`](./docs/commands.md#hula-approve).
 
 - **Tick off an agent step you or Claude already did.** `hula steps done <plan> <stepId> --note "what you checked"` now records an after-merge agent step ("I permit an agent to …") as done outside HubLaunch, so it never runs (or is paid for) again; `--failed` records a failure (it needs `--note`, and prints how to start a fix plan: `hula steps ok`, then `hula steps resume`). `hula steps undo <plan> <stepId…>` reverts a mistaken tick, and `hula todo --done <id> --note "…"` works too. `hula steps <plan>` shows `done outside HubLaunch by @login` and the note for such steps and, while an agent step is open, ends with `Did an agent step yourself? hula steps done <plan> <stepId> --note "what you checked"`. A person's step still ticks without a note. Needs the matching server.
 - **`/hula-tick`** — a new chat command: name a finished step in ordinary words and Claude finds it, ticks it with a note and says exactly what it ticked (`hula steps undo` reverts it). Unlike the other hula commands, Claude may use it by itself right after doing a step; `/hula-plan`, `/hula-fix`, `/hula-followup`, `/hula-approve`, `/hula-status` and `/hula-help` point to it.
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`hula e2e prepare` finds the plan of a branch you have not checked out.** It searched your own checkout instead of the run's copy of the branch, so for a branch such as `fix/name` it reported no plan and left the plan's test cases out of the run.
 - **`hula e2e run` runs a batch's cases.** Each case in a batch plan now runs from the folder of the plan it came from. Before, every one was skipped with `script must live under .hublaunch/e2e/cases/<batch>/`, and showed up as a step to verify by hand.
 - **`hula contribution link` accepts a plan built on a fork of the PR's repo.** Plans launched before contribution mode (such as outreach demos) were always refused with `Plan <name> is not a contribution plan`. Now, when the plan's project is a GitHub fork of the PR's repository, the link is accepted, the plan becomes a contribution plan and the CLI prints `<plan> is now tracked as a contribution plan.` Any other plan is still refused, with the reason (`… is not a fork of <owner>/<repo>`).
 
