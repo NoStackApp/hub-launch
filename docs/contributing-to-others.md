@@ -448,6 +448,9 @@ launches run neither.
      the plan page (kept for every later launch of the plan, from the CLI or the
      dashboard). Both send `preflightDuplicateOverride: true` (the worker's
      `RALPH_PREFLIGHT_DUPLICATE_OVERRIDE`).
+   - A run that continues the plan's own pull request (Verify now, a fix round, a
+     change request, `hula launch --pr`) skips this check: the only match it could
+     act on is the pull request it is working on.
 2. **Baseline capture.** Before any change, HubLaunch runs the **project's own**
    test / typecheck / lint commands (as detected into `ralph.md`) and records
    the counts — honouring a repo-stated baseline such as a `CLAUDE.md`

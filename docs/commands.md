@@ -759,7 +759,10 @@ thing that caps it below the merge bar is showable test tampering. For a
 requested change (Request changes / Get to 100), only tampering added since the
 change was requested holds the score: tests the original launch already deleted or
 skipped do not, and tampering a requested run added stays held through later runs
-and recomputes until it is undone. The printed `Basis` line and proof ledger show exactly what was
+and recomputes until it is undone. Removed checks are counted as the checks a
+test makes, not as lines: rewrapping a check, turning tests into an
+`it.each([...])` table with as many rows, and moving checks word for word into a
+helper file are neutral, while deleting table rows counts as removing checks. The printed `Basis` line and proof ledger show exactly what was
 proven, failed or unproven. Ledger rows are keyed by position (`AC1`, `AC2`, …).
 Evidence whose claim starts with either that key or the criterion's own leading
 id (for example `AC112` or `AC118a`) counts toward it, and each evidence row
