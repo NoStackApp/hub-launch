@@ -324,6 +324,39 @@ lists the e2e commands and their result when they ran, or "could not run" with
 the reason (for example a missing secret). Guide:
 <https://www.hublaunch.site/docs/e2e>.
 
+### Test commands in contribution mode
+
+In contribution mode `ralph.md` is never committed, so every run would guess the
+project's check, build and regression commands again. Save them once on **your
+fork's** HubLaunch project instead (Settings → Testing → Test commands, or
+`hula project set commands`; you can change code in your own fork). A saved
+stage wins over the guessed (or committed) `ralph.md` block on every run —
+launch, follow-up, Verify now, pull request change and conflict fix. The saved
+commands live only on HubLaunch: they are never committed and never appear on
+the upstream pull request. For example, for a WordPress plugin whose tests need
+`wp-env` (Docker), save a setup line that starts a portable MySQL in the
+background and run PHPUnit directly:
+
+```bash
+hula project set commands \
+  --setup './bin/start-portable-mysql.sh > /tmp/mysql.log 2>&1 &' \
+  --regression 'vendor/bin/phpunit'
+```
+
+A command that fails only because Docker (or a Docker-only tool such as
+`wp-env` or testcontainers) is missing is recorded as **could not run**, not
+failed: the upstream PR's Verification section names Docker as the reason, and
+HubLaunch's own plan page links to the saved test commands.
+
+### System packages in contribution mode
+
+System software a contribution's tests need (for example `ffmpeg` or
+`libvips-dev`) is saved as a recipe on **your fork's** HubLaunch project
+(Settings → Testing → System packages, or `hula project set image --package
+<name>`; it needs a Pro plan). HubLaunch builds it into your project's own
+sandbox image. The recipe is never read from the target repository and never
+appears on the upstream pull request.
+
 ## Turning it on automatically for forks
 
 Set `contributionMode: "auto"` to engage contribution mode **only when the
@@ -448,8 +481,12 @@ launches run neither.
      the plan page (kept for every later launch of the plan, from the CLI or the
      dashboard). Both send `preflightDuplicateOverride: true` (the worker's
      `RALPH_PREFLIGHT_DUPLICATE_OVERRIDE`).
+   - A run that continues the plan's own pull request (Verify now, a fix round, a
+     change request, `hula launch --pr`) skips this check: the only match it could
+     act on is the pull request it is working on.
 2. **Baseline capture.** Before any change, HubLaunch runs the **project's own**
-   test / typecheck / lint commands (as detected into `ralph.md`) and records
+   test / typecheck / lint commands (as saved on HubLaunch, else as detected
+   into `ralph.md`) and records
    the counts — honouring a repo-stated baseline such as a `CLAUDE.md`
    "7 docs warnings" line — to `.hublaunch/tmp/baseline.json`, and keeps the check
    commands' raw output in `.hublaunch/tmp/baseline-check.txt`. Both live under
