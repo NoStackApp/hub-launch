@@ -22,7 +22,9 @@ Complete reference for every hula CLI command.
 | `hula info`    | —     | View plan info (logs, diff, initial, lessons, verify, clientSessionId) |
 | `hula reassess` | —    | Recompute a plan's merge confidence from all its evidence and print it |
 | `hula e2e record` | — | Record one local per-case proof at HEAD; raises the plan's proven share |
-| `hula e2e run` | — | Say why the plan is below 100, offer to save missing secrets (asks first), then run locally (or the harness) or remotely and record each runnable case's outcome |
+| `hula e2e run` | — | Say why the plan is below 100, offer to save missing secrets (asks first), then run locally (or the harness) or remotely and record each runnable case's outcome; below 100, fix it with Claude on this computer, push and let HubLaunch re-check, until 100 |
+| `hula e2e score` | — | Fix loop step for `/hula-e2e`: ask HubLaunch what is next (wait, re-check, fix) and prepare the fix worktree |
+| `hula e2e push-fix` | — | Fix loop step for `/hula-e2e`: guard, commit and push the fix worktree |
 | `hula e2e status` | — | List every case with its state + provenance and the proven share |
 | `hula e2e setup` | — | Set up the sandbox e2e stage — any test tool, nothing committed (HubLaunch project settings by default) |
 | `hula e2e doctor` | — | Check the e2e setup before launching (names only); exits 0 only when Ready |
@@ -36,6 +38,10 @@ Complete reference for every hula CLI command.
 | `hula init web` | — | Enable web + phone planning and sync now (`hula init web disable` turns it off) |
 | `hula plan <subcommand>` | — | Remote-planning command group (used by `/hula-plan` and `/hula-followup`); includes `plan requeue <planId\|name>` to rescue a stuck plan and `plan launch-decision` (launch or ask) |
 | `hula project set auto-launch-plans <on\|off>` | — | Launch plans written in a chat once they are written and checked, without asking again (`hula project auto-launch-plans [--json]` prints it) |
+| `hula project commands [--json]` | — | Show the project's saved test commands (setup, check, build, regression), who changed them and when |
+| `hula project set commands [--setup <line>]… [--check <line>]… [--build <line>]… [--regression <line>]… [--clear <stage>]… [--clear-all]` | — | Save the project's test commands on HubLaunch (repo writers only; never committed, never on a PR). A saved stage replaces that stage's `ralph.md` block on every run. Both take `--project <owner/repo>`, `--url`, `--api-key` |
+| `hula project image [rebuild] [--json]` | — | Show the project's system packages (sandbox image) and each profile image's state, last build and failing line; `rebuild` records a new build (Pro) |
+| `hula project set image [--package <name>]… [--run <line>]… [--clear-packages] [--clear-run] [--clear-all]` | — | Save the project's system packages on HubLaunch (repo writers with Pro). HubLaunch builds them into the project's own sandbox image in the background. Both take `--project <owner/repo>`, `--url`, `--api-key` |
 | `hula task requeue <taskId>` | — | Requeue a stuck `queued` task whose queue entry was lost (free; never debits a credit) |
 | `hula conflict retry <trackingName>` | — | Manually retry a plan's merge-conflict resolution (free; works even past the attempt cap). Prints the created task id; `409` when a run is active, `400` when the PR isn't conflicting |
 | `hula script <name>` | — | Run a bundled cross-platform workflow script (used by the Agent Skills) |
@@ -332,6 +338,14 @@ hula approve 123 --steps-done  # Confirm (tick) every pre-merge step, then merge
 hula approve 123 --defer-steps --defer-note "after the release"
                                # Merge now; defer every open pre-merge step (not ticked)
 ```
+
+**Still being tested.** When a HubLaunch server is configured and the plan's (or
+batch's) run is still queued or running, `hula approve` prints the server's
+sentence — *"This batch is still being tested (started 4 min ago). You can merge
+it when the test finishes."* (a plan: *"This plan is still being tested (started
+4 min ago). You can approve it when the run finishes."*) — and exits **1** without
+merging, before anything else. There is no override: `--force` and `--anyway` do
+not get past it. Run it again when the run finishes.
 
 **Pre-merge steps.** When a HubLaunch server is configured, `hula approve` first
 fetches the plan's steps — before any PR lookup, CI wait or merge — and lists
@@ -742,6 +756,13 @@ The open ones are named beside the number — `95 · 1 check after merge` (or
 check in `hula info --verify` — and in the basis as `after-merge: 1 pending`
 (for example `proven 6/6 at a1b2c3d · after-merge: 1 pending · 0 flags`). The
 merge bar is fixed at 100.
+A requirement with a **failing end-to-end case** is **failed**, even when its
+other cases pass, and its evidence names the failing case
+(`harness-e2e: <case> (failed)`, or `ci: <case> (failed)` for a CI-log case);
+the e2e gate then reads failed too. For each case the **newest** result at the
+head decides: a newer pass of the same case (also under a new name, by its case
+number) clears the failure, while a newer run that skips or leaves out that
+case does not.
 Each gate is one ledger row after the criteria/cases (`GATE-check` …
 `GATE-e2e`, shown as `#0 Tier-1 gate: …` in `hula e2e status`): proven when its
 command executed and passed at the head, failed when it executed and failed, and
@@ -759,7 +780,10 @@ thing that caps it below the merge bar is showable test tampering. For a
 requested change (Request changes / Get to 100), only tampering added since the
 change was requested holds the score: tests the original launch already deleted or
 skipped do not, and tampering a requested run added stays held through later runs
-and recomputes until it is undone. The printed `Basis` line and proof ledger show exactly what was
+and recomputes until it is undone. Removed checks are counted as the checks a
+test makes, not as lines: rewrapping a check, turning tests into an
+`it.each([...])` table with as many rows, and moving checks word for word into a
+helper file are neutral, while deleting table rows counts as removing checks. The printed `Basis` line and proof ledger show exactly what was
 proven, failed or unproven. Ledger rows are keyed by position (`AC1`, `AC2`, …).
 Evidence whose claim starts with either that key or the criterion's own leading
 id (for example `AC112` or `AC118a`) counts toward it, and each evidence row
@@ -836,11 +860,13 @@ hula e2e status <trackingName>
 hula e2e record <trackingName> --case <index|text> --status <pass|fail|not-testable> --evidence "<what ran>"
 hula e2e run <branch | PR# | merge-sha | merged PR#> [--local | --remote | --ci] [--yes] [--keep]
              [--force-unlock] [--cases <file>] [--post-report | --no-post-report] [--no-parallel]
-             [--prompt-timeout <s>]
+             [--fix | --no-fix] [--fix-rounds <1-3>] [--prompt-timeout <s>]
 hula e2e prepare <target> [--json] [--yes] [--force-unlock] [--resolve-only]
 hula e2e smoke <runId> [--json]
 hula e2e cases <runId> [--cases <file>] [--no-parallel] [--json]
 hula e2e report <runId> [--keep] [--render-only] [--json]
+hula e2e score <target> --json [--run <runId>] [--fix-rounds <1-3>]
+hula e2e push-fix <target> --json
 ```
 
 | Flag              | Description                                                        |
@@ -936,6 +962,65 @@ Local exit codes: 0 PASS, 1 FAIL, 3 NOT EXECUTED, 130 interrupted. `hula e2e run
 refuses to start inside another run (`HULA_E2E_RUN_ACTIVE`). The step
 subcommands `prepare` → `smoke` → `cases` → `report` run the same pipeline one
 step at a time (what `/hula-e2e` does), handing state over in the run folder.
+
+**Below 100: fix, push, re-check.** A local pass **does not raise the score**: the
+number comes only from HubLaunch's own check (Verify now). So after the report,
+when you are logged in, the target is an open PR's branch and the plan is on
+HubLaunch, `hula e2e run` carries on until the plan is at 100 or only a person can
+help. It prints once
+`Below 100: Claude on this computer will fix it, push to <branch>, and HubLaunch will re-check (up to 2 rounds). Ctrl-C stops it; --no-fix turns this off.`
+and then asks HubLaunch what to do next (`POST /api/v1/plans/:id/fix-request`;
+it starts nothing):
+
+| Answer | What `hula e2e run` does |
+| ------ | ------------------------ |
+| wait | A run is active on the plan (maybe a cloud fix round): ask again every 20 s, one status line per change and one every 5 minutes; never a second run beside it. After 90 minutes it stops (exit 4); the check continues on HubLaunch (`hula e2e status <plan>`). |
+| fix | One local round: a detached worktree at the PR head (`<worktreeBasePath>/hula/<repo>/e2e-fix-<plan>`), `claude -p --permission-mode auto` in it with the request on stdin (45 minutes at most), then the guard, a commit `fix: <first reason>` and `git push origin HEAD:refs/heads/<branch>` (never forced, git hooks run). It prints the pushed commit and every case script the round changed, fast-forwards this checkout (`git merge --ff-only`; never a reset or a branch switch; left alone with an `e2ePrepare` hook) and runs the local tests again. Failures seen locally are fixed first; HubLaunch checks only once they pass. |
+| recheck | Start HubLaunch's check of the PR head (Verify now, which counts toward 3 runs per commit), then wait for it. |
+| reached-100 | `✅ <plan> is at 100 (checked by HubLaunch at <sha7>)`, exit 0. |
+| stop | The score, why, and the next step, exit 4. |
+
+It stops (exit 4, everything left in place) when only a person can help (a
+missing secret, a case a person must confirm, a conflict), when a round changed
+nothing (`no-change`) or the same reasons are left (`no-progress`), after the last
+round (`limit`), at `3 of 3 runs used for this commit` (`run-cap`), when HubLaunch's
+check failed (`hula info <plan> --logs`), when the fix folder holds someone's
+work (`worktree-dirty`), when this checkout has uncommitted tracked changes
+(`checkout-dirty`), when `claude` is missing or does not accept
+`--permission-mode auto` (`no-claude`, with the install or update command and
+the request file), when the push is refused (`push-failed`, with git's last line;
+the worktree is kept), and when a round loosened a case (`tampered`: a deleted
+case, a changed `expected`, or a switch to `not-testable` without a reason —
+nothing is pushed). Contribution plans and batches stop at once. Claude starts
+without `HULA_API_KEY` and without the secret values typed for this run; it is
+told not to push or touch pull requests. With the post-report setting on, only
+the last local run is commented on the PR. The loop never merges, approves,
+force-pushes or closes anything.
+
+| Flag | Description |
+| ---- | ----------- |
+| `--fix` | Fix below 100 even in a non-interactive shell (on by default in a terminal). Not with `--no-fix` or `--ci` (exit 1). |
+| `--no-fix` | End after the report, as before. |
+| `--fix-rounds <n>` | Local fix rounds at most: 1 to 3 (default 2). Independent of the project's "Fix plans that land below 100" setting, which governs cloud rounds. |
+
+Exit codes with fixing: 0 at 100, 4 stopped below 100, 130 Ctrl-C (a HubLaunch
+check already queued keeps going). With fixing off, `--ci`, `--cases`, an
+interrupted run or a NOT EXECUTED first run, nothing is fixed and the codes are
+the ones above. `--remote` with fixing skips the local tests: it re-checks,
+waits, fixes and re-checks. Against an older server (a 404 from `fix-request`)
+one line says so and the run ends as before.
+
+`/hula-e2e` runs the same loop, but the chat you are in does the fixing (no second
+Claude is started), with two step commands:
+
+- `hula e2e score <target> --json [--run <runId>]` asks, waits and re-checks as
+  above and prints one object: `reached-100`, `stop`, or `fix` with the
+  `worktree` and the `requestFile`. `--run` sends that run's local results.
+- `hula e2e push-fix <target> --json` guards, commits and pushes that worktree
+  (`{status: "pushed", sha, changedScripts}` or `{status: "stop", outcome, message}`).
+
+Round state lives in `.hublaunch/.e2e/to-100/<plan>.json`, keyed by the PR head (a
+stale file is ignored); a finished loop deletes it.
 
 **Hooks** (`.hublaunch/hooks/<name>.{ts,mjs,sh}`, or `hooks.<name>` in the local
 config) get one JSON context as their first argument, print one JSON object on
