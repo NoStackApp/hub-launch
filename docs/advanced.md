@@ -449,6 +449,88 @@ export const config = {
   reports it couldn't run, naming the secret. A name also listed in the top-level
   `envVars` still fails the launch, as before.
 
+### Saved test commands — check, build and regression without `ralph.md`
+
+A project can save its own **setup**, **check**, **build** and **regression**
+commands on HubLaunch (Settings → Testing → Test commands, `hula project set
+commands`, or `PATCH /api/v1/project/commands`; repo writers only, every change
+records who and when). They reach every hosted run — launch, follow-up, Verify
+now, pull request change, conflict fix and batch — contribution mode included,
+read fresh when the run starts. They travel in the sandbox environment, so they
+are never written to the work tree, never committed and never shown on a pull
+request.
+
+- **Precedence, per stage:** a saved stage > the stage's `ralph.md` block
+  (committed or AI-written) > HubLaunch's guess. A saved regression replaces the
+  whole block, `IVR_PATHS:` included, so it always runs. Stages with nothing
+  saved behave exactly as before. `RALPH_SKIP_REGRESSION=true` and the duration
+  budget still skip regression.
+- **Setup runs once** per run, in the work tree, before the coding session (or,
+  on a verify-only run, before the first of check / build / regression). Each
+  line has `RALPH_SAVED_SETUP_TIMEOUT_MIN` minutes (default 10) with stdin
+  closed; a line that starts a service must end with `&`. If setup fails, check,
+  build and regression are recorded **could not run** with the reason
+  (`a setup command failed (exit N)`), never failed or passed.
+- **Docker is "could not run":** the sandbox has no Docker. A command that fails
+  only because the `docker` CLI, the Docker daemon, testcontainers' container
+  runtime or `wp-env` is missing is recorded could not run, with a reason naming
+  Docker — unless the same output shows tests ran and failed (a PHPUnit, Jest,
+  Vitest, pytest, mocha, Go or TAP failure summary), which stays a failure. A
+  stage is could-not-run only when **every** failing command could not run; one
+  genuine failure makes it failed. Could not run never counts as a pass and never
+  starts an automatic fix round.
+- **Where the commands came from:** each run logs, per stage, whether the
+  commands were saved on HubLaunch, the repository's `ralph.md`, or an
+  AI-written `ralph.md` (a guess), and warns when saved commands replaced a block
+  the repository committed. The plan page shows the same on each gate row.
+
+### System packages (sandbox image)
+
+Hosted runs execute as the non-root `sandbox` user, so a run cannot
+`apt-get install` system software. A project can save a **recipe** instead:
+apt packages (ffmpeg, libvips-dev, LibreOffice, another language version) plus
+optional install lines that run **as root** while the image builds (Settings →
+Testing → System packages, `hula project set image --package <name>… --run
+<line>…`, or `PATCH /api/v1/project/sandbox-image`). HubLaunch builds "profile
+image + recipe" once, in the background, as the project's own image, and every
+later sandbox of the project (launch, planning, Verify now, re-check, pull
+request change, batch, scheduled action, error watcher, conflict fix) starts
+from it. A project without a recipe runs exactly as before.
+
+- **What goes in, what doesn't:** system software only. Repository
+  dependencies (npm, pip, composer, …) still install on each run. The recipe is
+  saved on HubLaunch and never read from a file in the repository.
+- **Pro only:** saving or rebuilding needs a Pro plan (own subscription, team
+  seat, comp, or an active open-source program membership) and GitHub write
+  access to the repository; who and when is recorded. When the person who last
+  saved the recipe no longer has Pro, no build starts and runs use the normal
+  image with a notice.
+- **Rules:** at most 50 packages (`name`, `name:arch`, `name=version`); at most
+  20 install lines of at most 2,000 characters, each a plain single-line command
+  that becomes exactly one build step. Image instructions (`FROM`, `COPY`,
+  `USER`, `ENV`, …), `--` flags, exec form, line continuations, heredocs and
+  anything that looks like a secret are refused, naming the entry.
+- **Building in the background:** a save only records a wanted build; a
+  per-minute job starts it, follows it, health-checks it (HubLaunch's own tools,
+  sudo rules and the sandbox user's login environment must be unchanged) and
+  only then makes it current. Builds have a 30-minute time limit and a 10 GB
+  size limit. A profile image update rebuilds the images of projects with a run
+  in the last 30 days; the others rebuild on their next run. **Rebuild** starts a
+  new attempt of the same recipe.
+- **Waiting and fallbacks:** while a newer image builds, runs use the last good
+  one. With no good image yet, a run waits, shown as "Preparing your image", for
+  up to **30 minutes**, then starts on the normal image. When a newer image
+  fails, runs use the previous good image for up to **7 days** after the first
+  failure, then the normal image. Every fallback is said on the plan page and in
+  `hula info`, with the short failing build line, for example
+  `Your system packages were not applied to this run: the image build failed.
+  (build said: E: Unable to locate package nosuchpkg)`.
+- **Secrets:** don't put passwords, tokens or keys in a recipe — every project
+  member can read it, and it is built into an image. Builds receive no
+  environment variables or credentials, and stored build logs are redacted.
+- **Run facts:** `hula info --verify` prints `Sandbox: <tag> + project packages
+  <hash12> · …` for a run from the project image.
+
 ### e2e settings when launching from a git worktree
 
 A launch's `e2e` block is what that launch runs with (laid over the saved
@@ -636,6 +718,10 @@ approve gate passes, auto-merge eligible) only when every before-merge
 requirement is proven — its status then reads `Ready to merge (100/100)`; anything lower
 reads `needs review (N/100)`. A failed requirement or check caps the number at
 99.
+A requirement with a failing end-to-end case is failed even when its other
+cases pass, and the e2e gate fails with it. The newest result of each case
+replaces the older one, so a re-run that passes the failing case clears it; a
+run that skips or omits the case does not.
 
 **After-merge cases** (`"phase": "postMerge"`) are left out of the confidence
 number entirely. While a plan has after-merge checks that are not confirmed
@@ -1314,7 +1400,16 @@ proves several ready plans together and merges them with one click:
    `hula approve` show the split: *Re-run: 1, 2; carried: 3, 4 (from
    b-plan@abc1234); new: none*, or *Re-run: all 4 (the merge changed package.json
    (manifest/lockfile) in b-plan)*.
-6. **Approve** on the batch removes every member's case folder and the batch plan
+6. **Approve waits while the batch is tested.** Until the batch's run (check,
+   build, regression, e2e, assessment) finishes there is no score, so the Approve
+   button reads **Testing…**, is greyed out, and says on hover *"This batch is
+   still being tested (started 4 min ago). You can merge it when the test
+   finishes."* — the same for a single plan whose run is queued or running.
+   Nobody can merge it meanwhile: there is no merge anyway, the server refuses
+   (`run-active`) even from a page opened before the run started, and `hula
+   approve` prints the same sentence and exits 1 (`--force` / `--anyway` don't
+   get past it). When the run ends, Approve and the normal merge bar come back.
+7. **Approve** on the batch removes every member's case folder and the batch plan
    file in one clean-up commit, then merges with a **merge commit** — never a
    squash — so every member's commits stay visible and GitHub marks every member
    pull request merged by itself. Each member is then recorded merged at the
